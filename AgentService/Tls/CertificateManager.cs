@@ -132,9 +132,14 @@ public sealed partial class CertificateManager(
         _trigger.Writer.TryWrite(true);
     }
 
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        LoadStored(); // before connections are accepted and the first status is reported
+        return base.StartAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        LoadStored();
         var failures = 0;
         while (!ct.IsCancellationRequested)
         {
