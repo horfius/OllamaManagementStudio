@@ -99,9 +99,11 @@ public class PageTests : BunitContext
         page.FindAll("input")[0].Change("joined-from-page");
         page.FindAll("input")[1].Change("page.lan");
         page.Find("form").Submit();
-        var command = page.WaitForElements(".secret pre", Wait)[1].TextContent;
+        var secrets = page.WaitForElements(".secret pre", Wait).Select(e => e.TextContent).ToList();
+        var command = secrets.Single(s => s.StartsWith("./AgentService join"));
         Assert.Contains(_server.Get<ServerCertificateService>().Info.AnchorFingerprint, command);
         var token = command.Split("--token ")[1].Split(' ')[0];
+        Assert.Contains($"OMS_JOIN_TOKEN={token}\nOMS_SERVER_FINGERPRINT=", secrets[0]);
 
         await using var db = _server.Db();
         var id = (await db.Agents.SingleAsync(a => a.Name == "joined-from-page")).Id;

@@ -47,15 +47,53 @@ If you run the container read-only without compose, add `--tmpfs /tmp`. Docker D
 
 ## Join an agent
 
-With Docker, build the agent image on the machine (or push it to your own registry). It is based on the official Ollama image and includes Ollama:
+The agent image is based on the official Ollama image and includes Ollama, so a machine needs only Docker.
+
+### With Docker Compose
+
+This works on the server's machine and on any other:
+
+1. On the agent's machine, get this repository: `git clone` it, or copy the folder without `.data` and `.env`.
+2. In the web UI, choose **Agents > Join agent**. Enter a name, and the DNS names or addresses applications will use for this machine. The port is the one applications will connect to.
+3. Put the lines it shows in a file called `.env` next to `compose.yaml`:
+
+   ```
+   OMS_SERVER_URL=https://studio.lan:7443
+   OMS_JOIN_TOKEN=...
+   OMS_SERVER_FINGERPRINT=...
+   OMS_AGENT_PORT=11443
+   ```
+
+   The agent must be able to reach that address from inside its container, so `localhost` does not work, not even on the server's own machine. The server's certificate must cover the name.
+4. For an NVIDIA GPU, install NVIDIA's container toolkit and remove the `#` before `gpus: all` in `compose.yaml`.
+5. Build and start it:
+
+   ```
+   docker compose up -d --build agent
+   docker compose logs -f agent
+   ```
+
+6. The join page ticks off each step until the certificate is issued. Then open the agent there, pull a model and start it.
+
+The token works once and for an hour. After that the line does nothing and can stay. To join again, for example after `.data/agent` was lost, open the agent, choose **New join command** and replace the lines.
+
+Everything is kept in `.data/agent` (identity and certificate) and `.data/models`. To use models you already have, stop the old Ollama and copy its `models` folder into `.data/models`. On Linux, also run `sudo chown -R 0:0 .data/models .data/agent` if you created these folders yourself.
+
+`docker compose up -d` without a name starts only the server. To make it include the agent, add `COMPOSE_PROFILES=agent` to `.env`.
+
+### With Docker alone
+
+Build the image on the machine (or push it to your own registry):
 
 ```
 docker build -f AgentService/Dockerfile -t ollama-management-studio/agent .
 ```
 
-Then choose **Agents > Join agent**, enter the names applications will use, and run the command it shows. Models are kept in the volume `ollama`, as in Ollama's own instructions, so models you already have there are kept; stop the old Ollama container first. The container runs as root but without root's right to override file permissions, so if you mount a host folder instead, run `chown -R 0:0` on it. For an NVIDIA GPU add `--gpus all`; for AMD build with `--build-arg OLLAMA_TAG=<version>-rocm` and pass `/dev/kfd` and `/dev/dri`.
+Then choose **Agents > Join agent** and run the command it shows. Models are kept in the volume `ollama`, as in Ollama's own instructions, so models you already have there are kept; stop the old Ollama container first. The container runs as root but without root's right to override file permissions, so if you mount a host folder instead, run `chown -R 0:0` on it. For an NVIDIA GPU add `--gpus all`; for AMD build with `--build-arg OLLAMA_TAG=<version>-rocm` and pass `/dev/kfd` and `/dev/dri`.
 
-Without Docker, publish the agent, run the join command in the published folder, and then start `AgentService`:
+### Without Docker
+
+Publish the agent, run the join command in the published folder, and then start `AgentService`:
 
 ```
 dotnet publish AgentService -c Release -o publish/agent
@@ -65,7 +103,7 @@ Outside Docker, block port 11434 from the network: Ollama has no authentication,
 
 Run `join` under the account that will run the agent, because its data directory is private to that account.
 
-The agent gets its TLS certificate through the management server and never contacts the CA itself.
+In all cases, the agent gets its TLS certificate through the management server and never contacts the CA itself.
 
 ## Models and the Ollama service
 

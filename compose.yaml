@@ -2,7 +2,9 @@
 services:
   server:
     build: { context: ., dockerfile: ManagementServer/Dockerfile }
-    image: ollama-management-studio/server
+    image: ${OMS_SERVER_IMAGE:-ollama-management-studio/server}
+    # Never from Docker Hub, where this name could belong to someone else. A missing image is built.
+    pull_policy: never
     restart: unless-stopped
     init: true
     read_only: true
@@ -15,16 +17,18 @@ services:
       # A folder with tls.crt and tls.key (or server.pfx). Without it, upload the certificate in the web UI.
       - ${OMS_CERTS:-./.data/oms-certs}:/certs:ro
 
-  # docker compose --profile agent up -d, after creating the agent in the web UI
+  # Create the agent in the web UI first (Agents > Join agent). It shows the lines for .env and the command.
   agent:
     profiles: [agent]
     build: { context: ., dockerfile: AgentService/Dockerfile }
-    image: ollama-management-studio/agent
+    image: ${OMS_AGENT_IMAGE:-ollama-management-studio/agent}
+    # As above: never from Docker Hub, where this name could belong to someone else
+    pull_policy: never
     restart: unless-stopped
     init: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    ports: ["11443:11443"]
+    ports: ["${OMS_AGENT_PORT:-11443}:11443"]
     environment:
       Agent__ServerUrl: ${OMS_SERVER_URL:-}
       Agent__JoinToken: ${OMS_JOIN_TOKEN:-}

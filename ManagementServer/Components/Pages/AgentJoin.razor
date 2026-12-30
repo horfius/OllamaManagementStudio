@@ -36,11 +36,16 @@ else if (_token is not null)
     {
         <p class="message warn">This agent shares the name @shared with the management server, so someone who takes over the agent could pretend to be the server. A separate name for the server avoids that.</p>
     }
-    <h2>Docker</h2>
+    <h2>Docker Compose</h2>
     @if (IsLoopback)
     {
         <p class="message warn">You opened this page as @Host, which means something else inside a container. Open it by the server's network name to get a working Docker command.</p>
     }
+    <p>In a copy of this project's folder on the agent's machine, put these lines in the file <code>.env</code>, replacing older ones with the same names:</p>
+    <Secret Label=".env" Value="@Env" />
+    <Secret Label="Then build and start the agent with Ollama" Value="docker compose up -d --build agent" />
+    <p class="hint">Models are kept in <code>.data/models</code>. The README explains how to use an NVIDIA GPU, or images that are already built.</p>
+    <h2>Docker without Compose</h2>
     <Secret Label="Runs the agent and Ollama together" Value="@Docker" />
     <p class="hint">Build the image on that machine first, as the README describes. Ollama is included and can be reached only through the agent. For an NVIDIA GPU, add <code>--gpus all</code>. Models are kept in the volume <code>ollama</code>, the same one Ollama's own instructions use; stop any other container that uses it first.</p>
     <h2>Windows or Linux without Docker</h2>
@@ -87,6 +92,7 @@ else if (_token is not null)
         "docker run -d --pull=never --name oms-agent --restart unless-stopped --init --cap-drop ALL --security-opt no-new-privileges " +
         $"-p {_port}:11443 -v oms-agent:/var/lib/oms-agent -v ollama:/root/.ollama " +
         $"-e Agent__ServerUrl={Server} -e Agent__JoinToken={_token} -e Agent__ServerFingerprint={Fingerprint} ollama-management-studio/agent";
+    private string Env => $"OMS_SERVER_URL={Server}\nOMS_JOIN_TOKEN={_token}\nOMS_SERVER_FINGERPRINT={Fingerprint}\nOMS_AGENT_PORT={_port}";
     private string BareMetal => $"./AgentService join --server {Server} --token {_token} --fingerprint {Fingerprint}";
 
     protected override async Task LoadAsync()
