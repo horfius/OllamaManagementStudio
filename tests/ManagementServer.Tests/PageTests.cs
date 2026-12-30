@@ -32,6 +32,9 @@ public class PageTests : BunitContext
         Services.AddSingleton(server.Get<ApiKeyService>());
         Services.AddSingleton(server.Get<ServerCertificateService>());
         Services.AddSingleton(server.Get<CertificateIssuer>());
+        Services.AddSingleton(server.Get<AlarmService>());
+        Services.AddSingleton(server.Get<BackupService>());
+        Services.AddSingleton(server.Get<ServerOptions>());
         var auth = this.AddAuthorization();
         auth.SetAuthorized("admin");
         auth.SetRoles(AppClaims.AdminRole);
@@ -180,6 +183,31 @@ public class PageTests : BunitContext
         page.Find("form").Submit();
         page.WaitForAssertion(() => Assert.Contains("session has ended", page.Find("[role=alert]").TextContent), Wait);
         Assert.False(await db.ApiKeys.AnyAsync(k => k.UserId == id));
+    }
+
+    [Fact]
+    public async Task Status_page_shows_the_server_and_every_agent()
+    {
+        var agent = await _server.JoinAsync();
+        var page = Render<Status>();
+        page.WaitForAssertion(() => Assert.Contains(agent.Name, page.Markup), Wait);
+        Assert.Contains(" free of ", page.Find("dl").TextContent);
+        page.Find("input[type=number]").Change("0");
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.Contains("Enter between", page.Find("[role=alert]").TextContent), Wait);
+    }
+
+    [Fact]
+    public void Backups_page_makes_a_copy_and_saves_the_schedule()
+    {
+        var page = Render<Backups>();
+        page.WaitForAssertion(() => Assert.Equal("7", page.Find("input[type=number]").GetAttribute("value")), Wait);
+        page.Find("button.primary").Click();
+        page.WaitForAssertion(() => Assert.Contains("-manual.db", page.Find("tbody").TextContent), Wait);
+        page.Find("input[type=number]").Change("5");
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.Contains("Saved.", page.Markup), Wait);
+        Assert.Equal("5", page.Find("input[type=number]").GetAttribute("value"));
     }
 
     [Fact]

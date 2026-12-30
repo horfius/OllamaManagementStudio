@@ -1,0 +1,120 @@
+@page "/status"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode InteractiveServer
+@inherits ActorPage
+@implements IDisposable
+@inject AlarmService Service
+<PageTitle>Status – Ollama Management Studio</PageTitle>
+<h1>Status</h1>
+<Message Error="@Error" Notice="@Notice" />
+@if (_state is null)
+{
+    <p class="empty">Loading…</p>
+    return;
+}
+<section>
+    <h2>Alarms</h2>
+    @if (_state.Alarms.Count == 0)
+    {
+        <p class="message ok">Nothing needs attention.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table>
+                <thead><tr><th scope="col">Where</th><th scope="col">Problem</th><th scope="col">Since</th></tr></thead>
+                <tbody>
+                @foreach (var a in _state.Alarms)
+                {
+                    <tr>
+                        <td>@if (a.Link is null) { @(a.Source ?? "Management server") } else { <a href="@a.Link">@(a.Source ?? "Management server")</a> }</td>
+                        <td class="wrap">@a.Message</td>
+                        <td>@Format.Time(a.Since)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+    <p class="hint">Checked every 30 seconds. Alarms are also written to the server's log when they start and end.</p>
+</section>
+<section>
+    <h2>Management server</h2>
+    <dl>
+        <dt>Disk with the database</dt><dd><Space Total="_state.Data?.Total" Free="_state.Data?.Free" Low="_state.Data?.Free < AlarmService.LowSpace" /></dd>
+        <dt>Disk with the backups</dt><dd><Space Total="_state.Backups?.Total" Free="_state.Backups?.Free" Low="_state.Backups?.Free < AlarmService.LowSpace" /></dd>
+        <dt>Database</dt><dd>@Format.Bytes(_state.DatabaseSize)</dd>
+        <dt>Memory</dt><dd><Space Total="_state.Memory?.Total" Free="_state.Memory?.Free" /></dd>
+    </dl>
+</section>
+<section>
+    <h2>Agents</h2>
+    @if (_state.Agents.Count == 0)
+    {
+        <p class="empty">No agents yet.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table>
+                <thead><tr><th scope="col">Status</th><th scope="col">Name</th><th scope="col">Disk with the models</th><th scope="col">Models</th><th scope="col">Memory</th><th scope="col">Last seen</th></tr></thead>
+                <tbody>
+                @foreach (var a in _state.Agents)
+                {
+                    var r = a.Status?.Resources;
+                    <tr class="@(a.Health == AgentHealth.Offline ? "stale" : null)">
+                        <td><Health Value="a.Health" /></td>
+                        <td><a href="/agents/@a.Agent.Id">@a.Agent.Name</a></td>
+                        <td><Space Total="r?.Models?.Total" Free="r?.Models?.Free" Low="r?.Models?.Free < _state.ModelDiskGigabytes * 1_000_000_000L" /></td>
+                        <td>@Format.Bytes(a.Status?.Models.Sum(m => m.Size) ?? 0)</td>
+                        <td><Space Total="r?.Memory?.Total" Free="r?.Memory?.Free" /></td>
+                        <td>@Format.Ago(a.LastSeen)</td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+    <form class="inline" @onsubmit="SaveAsync">
+        <label>Raise an alarm when a model disk has less than (GB)<input type="number" min="1" max="10000" @bind="_threshold" required /></label>
+        <button disabled="@Busy">Save</button>
+    </form>
+</section>
+@code {
+    private SystemState? _state;
+    private int _threshold;
+    private Timer? _timer;
+
+    protected override async Task LoadAsync()
+    {
+        _state = await Service.GetAsync(ActorId);
+        _threshold = _state.ModelDiskGigabytes;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (await RunAsync(async () => { await Service.SetThresholdAsync(ActorId, _threshold); await LoadAsync(); })) Notice = "Saved.";
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // Quiet refresh: must not clear a message the user is reading, or the number being typed
+        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            try
+            {
+                await RequireSessionAsync();
+                _state = await Service.GetAsync(ActorId);
+            }
+            catch (Exception e) when (e is AccessDeniedException or UserErrorException)
+            {
+                _state = null;
+                Error = e.Message;
+                _timer?.Dispose();
+            }
+            StateHasChanged();
+        }), null, 5000, 5000);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

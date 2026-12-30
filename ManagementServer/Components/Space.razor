@@ -1,0 +1,13 @@
+@if (Total is > 0 and var total && Free is { } free)
+{
+    <span class="@(Low ? "danger-text" : null)">@Format.Bytes(free) free of @Format.Bytes(total)</span>
+}
+else
+{
+    <span class="muted">Unknown</span>
+}
+@code {
+    [Parameter, EditorRequired] public long? Total { get; set; }
+    [Parameter, EditorRequired] public long? Free { get; set; }
+    [Parameter] public bool Low { get; set; }
+}

@@ -65,7 +65,7 @@ public class ServerTests(ServerFixture server)
         Assert.Contains("__Host-oms", response.Headers.GetValues("Set-Cookie").First(c => c.Contains("oms")));
 
         var agent = await server.JoinAsync();
-        foreach (var path in new[] { "/agents", "/users", "/certificates", "/account", "/audit", "/backups", "/agents/join", $"/agents/{agent.Id}" })
+        foreach (var path in new[] { "/agents", "/users", "/certificates", "/account", "/audit", "/backups", "/status", "/agents/join", $"/agents/{agent.Id}" })
         {
             var page = await http.GetAsync(path);
             Assert.True(page.IsSuccessStatusCode, $"{path}: {page.StatusCode}");
@@ -473,6 +473,36 @@ public class ServerTests(ServerFixture server)
     }
 
     [Fact]
+    public async Task Low_disk_space_on_an_agent_raises_an_alarm_until_it_is_over()
+    {
+        static AgentStatus Status(long free) => TestAgent.Status() with { Resources = new(new DiskSpace(500_000_000_000, free), new DiskSpace(20_000_000_000, 5_000_000_000), null) };
+        var agent = await server.JoinAsync();
+        var alarms = server.Get<AlarmService>();
+        async Task<Alarm[]> OwnAsync() => [.. (await alarms.GetAsync(server.AdminId)).Alarms.Where(a => a.Source == agent.Name)];
+        Assert.Empty(await OwnAsync()); // only just joined
+
+        await using var hub = await agent.ConnectAsync();
+        await hub.InvokeAsync<AgentWelcome>(nameof(IAgentHub.Hello), Status(4_000_000_000));
+        var alarm = Assert.Single(await OwnAsync());
+        Assert.Contains("4.0 GB is free", alarm.Message);
+        await hub.InvokeAsync(nameof(IAgentHub.ReportStatus), Status(3_000_000_000));
+        Assert.Equal(alarm.Since, Assert.Single(await OwnAsync()).Since);
+
+        await alarms.SetThresholdAsync(server.AdminId, 2);
+        Assert.Empty(await OwnAsync());
+        await alarms.SetThresholdAsync(server.AdminId, AlarmService.DefaultModelDiskGigabytes);
+        await hub.InvokeAsync(nameof(IAgentHub.ReportStatus), Status(100_000_000_000));
+        Assert.Empty(await OwnAsync());
+
+        // Only those who manage the agent see its machine
+        var user = await server.CreateUserAsync(new GrantInput(agent.Id, ["*"], false));
+        Assert.Null((await server.Get<AgentDirectory>().GetAsync(user, agent.Id))!.Status!.Resources);
+        Assert.NotNull((await server.Get<AgentDirectory>().GetAsync(server.AdminId, agent.Id))!.Status!.Resources);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => alarms.GetAsync(user));
+        await Assert.ThrowsAsync<AccessDeniedException>(() => alarms.SetThresholdAsync(user, 1));
+    }
+
+    [Fact]
     public async Task Old_delete_is_not_repeated_but_an_old_pull_is()
     {
         var agent = await server.JoinAsync();
@@ -623,6 +653,23 @@ public class RecoveryTests : IAsyncLifetime
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
         return (process.ExitCode, await output + await error);
+    }
+
+    [Fact]
+    public async Task Keys_keep_working_while_the_database_cannot_be_written()
+    {
+        var agent = await _server.JoinAsync();
+        var key = await _server.Get<ApiKeyService>().CreateAsync(_server.AdminId, "k", null, null, [Scopes.Infer]);
+        await using var db = _server.Db();
+        await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER full BEFORE UPDATE ON ApiKeys BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+        Assert.Equal(HttpStatusCode.OK, (await _server.ExchangeAsync(key, agent.Name)).StatusCode);
+        var alarms = _server.Get<AlarmService>();
+        Assert.Contains((await alarms.CheckAsync()).Alarms, a => a.Source is null && a.Message.Contains("disk is full"));
+
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER full");
+        Assert.Equal(HttpStatusCode.OK, (await _server.ExchangeAsync(key, agent.Name)).StatusCode);
+        Assert.DoesNotContain((await alarms.CheckAsync()).Alarms, a => a.Message.Contains("disk is full"));
+        Assert.Contains("disk is full", DatabaseHealth.Explain(new DbUpdateException("x", new Microsoft.Data.Sqlite.SqliteException("full", 13))));
     }
 
     [Fact]

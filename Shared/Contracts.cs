@@ -85,6 +85,7 @@ public record SelectedModel(string Name, ModelState State, string? Error);
 
 /// <param name="OllamaError">Why the service is down, including its own last error output and when the agent tries again.</param>
 /// <param name="OllamaDownSince">UTC; null while the service answers.</param>
+/// <param name="Resources">Null from agents older than 0.2.</param>
 public record AgentStatus(
     OllamaState Ollama,
     string? OllamaError,
@@ -96,7 +97,8 @@ public record AgentStatus(
     IReadOnlyList<string> LoadedModels,
     SelectedModel? Selected,
     DateTime? CertificateExpiresAt,
-    string? CertificateError);
+    string? CertificateError,
+    MachineResources? Resources = null);
 
 /// <summary>StartModel selects a model and keeps it loaded, replacing the previous selection. StopModel unloads it.</summary>
 public enum CommandType { PullModel, DeleteModel, StartModel, StopModel }

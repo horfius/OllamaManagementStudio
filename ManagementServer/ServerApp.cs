@@ -57,6 +57,9 @@ public static class ServerApp
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddSingleton<CertificateIssuer>();
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton<DatabaseHealth>();
+        builder.Services.AddSingleton<AlarmService>();
+        builder.Services.AddHostedService(s => s.GetRequiredService<AlarmService>());
         builder.Services.AddSingleton<BackupService>();
         builder.Services.AddHostedService(s => s.GetRequiredService<BackupService>());
         builder.Services.AddHostedService<MaintenanceService>();

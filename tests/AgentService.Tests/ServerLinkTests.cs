@@ -150,6 +150,7 @@ public class ServerLinkTests
     public Task Runs_commands_and_reports_status() => RunAsync(async agent =>
     {
         await AgentFixture.Eventually(() => agent.Server.Status!.Ollama == OllamaState.Running);
+        Assert.True(agent.Server.Status!.Resources is { Data: { Total: > 0, Free: > 0 }, Memory: { Total: > 0, Free: > 0 } });
         Assert.Equal("8B", agent.Server.Status!.Models.Single(m => m.Name == "allowed:latest").ParameterSize);
         Assert.Null(agent.Server.Status.Selected);
         await AgentFixture.Eventually(() => agent.Server.Status.CertificateExpiresAt is not null);

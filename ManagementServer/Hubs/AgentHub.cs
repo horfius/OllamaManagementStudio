@@ -11,7 +11,7 @@ namespace ManagementServer.Hubs;
 
 [Authorize(AuthenticationSchemes = Scheme)]
 public class AgentHub(
-    IDbContextFactory<AppDbContext> factory, AgentRegistry registry, CommandService commands, CertificateIssuer issuer, RevocationService revocations)
+    IDbContextFactory<AppDbContext> factory, AgentRegistry registry, CommandService commands, CertificateIssuer issuer, RevocationService revocations, DatabaseHealth database)
     : Hub<IAgentClient>, IAgentHub
 {
     public const string Scheme = "AgentToken";
@@ -77,7 +77,8 @@ public class AgentHub(
     private async Task PersistAsync(AgentStatus status, DateTime seen)
     {
         var json = JsonSerializer.Serialize(status);
+        var agentId = AgentId;
         await using var db = await factory.CreateDbContextAsync();
-        await db.Agents.Where(a => a.Id == AgentId).ExecuteUpdateAsync(s => s.SetProperty(a => a.LastSeenAt, seen).SetProperty(a => a.LastStatusJson, json));
+        await database.TryWriteAsync(() => db.Agents.Where(a => a.Id == agentId).ExecuteUpdateAsync(s => s.SetProperty(a => a.LastSeenAt, seen).SetProperty(a => a.LastStatusJson, json)));
     }
 }

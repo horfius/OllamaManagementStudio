@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using ManagementServer.Security;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using OllamaManagementStudio.Shared;
 
 namespace ManagementServer.Data;
 
@@ -67,6 +68,13 @@ public partial class DatabaseFiles(ServerOptions options)
             throw;
         }
         return new BackupFile(name, now, kind, new FileInfo(path).Length);
+    }
+
+    /// <summary>A copy must not take the last space, which the database itself needs.</summary>
+    public void RequireSpace()
+    {
+        if (DiskSpace.Of(options.BackupPath) is { } disk && disk.Free < new FileInfo(options.DatabasePath).Length + 100_000_000)
+            throw new IOException("There is not enough free space on the disk with the backups.");
     }
 
     public void Prune(int keep)

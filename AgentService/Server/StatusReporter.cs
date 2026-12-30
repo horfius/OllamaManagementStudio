@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using AgentService.Services;
 using AgentService.Tls;
+using Microsoft.Extensions.Options;
 using OllamaManagementStudio.Shared;
 
 namespace AgentService.Server;
@@ -21,8 +22,24 @@ public class StatusSignal
     }
 }
 
-public class StatusReporter(OllamaWatchdog watchdog, OllamaLifecycleManagementService lifecycle, OllamaModelService models, CertificateHolder certificate)
+public class StatusReporter(OllamaWatchdog watchdog, OllamaLifecycleManagementService lifecycle, OllamaModelService models, CertificateHolder certificate,
+    IOptions<AgentOptions> agent, IOptions<OllamaOptions> ollama)
 {
+    private readonly string? _modelsPath = FindModels(ollama.Value, watchdog.HostMode);
+
+    /// <returns>Null if Ollama may run elsewhere or under an account whose folders are unknown.</returns>
+    private static string? FindModels(OllamaOptions options, string hostMode)
+    {
+        if (!string.IsNullOrWhiteSpace(options.ModelsDirectory)) return options.ModelsDirectory;
+        return hostMode switch
+        {
+            nameof(OllamaHostMode.Process) => Environment.GetEnvironmentVariable("OLLAMA_MODELS") is { Length: > 0 } path ? path
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ollama", "models"),
+            nameof(OllamaHostMode.Systemd) => "/usr/share/ollama/.ollama/models",
+            _ => null,
+        };
+    }
+
     public async Task<AgentStatus> GetAsync(CancellationToken ct)
     {
         var health = watchdog.Current;
@@ -38,6 +55,7 @@ public class StatusReporter(OllamaWatchdog watchdog, OllamaLifecycleManagementSe
             catch (OllamaException) { } // the watchdog finds out why
         }
         return new AgentStatus(health.State, health.Error, health.DownSince, health.Version, Enrollment.AgentVersion, watchdog.HostMode,
-            installed, loaded, lifecycle.Selected, certificate.ExpiresAt, certificate.Error);
+            installed, loaded, lifecycle.Selected, certificate.ExpiresAt, certificate.Error,
+            new MachineResources(_modelsPath is null ? null : DiskSpace.Of(_modelsPath), DiskSpace.Of(agent.Value.DataPath), MemorySpace.Current()));
     }
 }

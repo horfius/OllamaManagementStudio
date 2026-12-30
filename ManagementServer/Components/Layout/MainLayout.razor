@@ -1,5 +1,6 @@
 @using System.Reflection
 @inherits LayoutComponentBase
+@inject AlarmService Alarms
 
 <a class="skip" href="#main">Skip to content</a>
 <div class="shell">
@@ -7,6 +8,7 @@
         <a class="brand" href="/agents">Ollama Management Studio</a>
         <NavLink href="/agents">Agents</NavLink>
         <AuthorizeView Roles="@AppClaims.AdminRole">
+            <NavLink href="/status">Status@(Alarms.Count > 0 ? $" ({Alarms.Count})" : "")</NavLink>
             <NavLink href="/users">Users</NavLink>
             <NavLink href="/certificates">Certificates</NavLink>
             <NavLink href="/backups">Backups</NavLink>

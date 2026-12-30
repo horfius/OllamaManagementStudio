@@ -120,6 +120,14 @@ docker compose exec server dotnet ManagementServer.dll reset-admin
 
 Without Docker, run `ManagementServer reset-admin` with the server's settings, under the account that runs the server. It prints a temporary password, ends your sessions, and is recorded in the audit log. It refuses while another active administrator exists, because they can reset your password under **Users**.
 
+## Status and alarms
+
+**Status** lists what needs attention: agents that are offline or can't run Ollama, disks that are running out of space, failed backups, a certificate about to expire, and a database that can't be written to. The number of alarms is shown in the menu. Alarms are also written to the server's log when they start and end (`docker compose logs server`), so a log monitor can notify you.
+
+An agent finds the models folder by itself, except when Ollama runs as a Windows service or is managed by something else. In those cases, set `Ollama__ModelsDirectory`.
+
+If the server's disk is full, API keys keep working, but nobody can sign in until there is space again.
+
 ## Back up
 
 The server copies its database every day and before every upgrade, and keeps the 7 latest copies. Change this under **Backups**, where you can also make a copy at any time. The copies are in `backups` in the data directory (`/data` in Docker); set `Server__BackupDirectory` to put them on another disk.

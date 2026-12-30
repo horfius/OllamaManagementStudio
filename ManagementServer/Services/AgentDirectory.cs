@@ -37,28 +37,37 @@ public class AgentDirectory(
         var actor = await db.RequireUserAsync(actorId);
         var agents = await db.Agents.AsNoTracking().Include(a => a.Grants.Where(g => g.UserId == actorId))
             .Where(a => actor.IsAdmin || a.Grants.Any(g => g.UserId == actorId)).OrderBy(a => a.Name).ToListAsync();
-        return [.. agents.Select(a => View(a, actor))];
+        return [.. agents.Select(a => View(a, actor.IsAdmin))];
+    }
+
+    /// <summary>For the server's own use: every agent, as an administrator sees it.</summary>
+    internal async Task<List<AgentView>> ListAllAsync()
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        return [.. (await db.Agents.AsNoTracking().OrderBy(a => a.Name).ToListAsync()).Select(a => View(a, isAdmin: true))];
     }
 
     public async Task<AgentView?> GetAsync(Guid actorId, Guid agentId) => (await ListAsync(actorId)).SingleOrDefault(a => a.Agent.Id == agentId);
 
-    private AgentView View(Agent agent, User actor)
+    private AgentView View(Agent agent, bool isAdmin)
     {
         var live = registry.Online(agent.Id);
         var status = live?.Status ?? ReadStored(agent.LastStatusJson);
         var grant = agent.Grants.SingleOrDefault();
-        string[] models = actor.IsAdmin ? [TokenConstants.AllModels] : grant?.Models ?? [];
+        var canManage = isAdmin || grant is { CanManage: true };
+        string[] models = isAdmin ? [TokenConstants.AllModels] : grant?.Models ?? [];
         if (status is not null)
         {
             bool Visible(string model) => ModelName.TryNormalize(model, out var name) && ModelName.IsAllowed(name, models);
-            status = status with { Models = [.. status.Models.Where(m => Visible(m.Name))], Selected = status.Selected is { } s && Visible(s.Name) ? s : null };
+            status = status with { Models = [.. status.Models.Where(m => Visible(m.Name))], Selected = status.Selected is { } s && Visible(s.Name) ? s : null,
+                Resources = canManage ? status.Resources : null };
         }
         // From the filtered status, so that nobody is told about a problem they cannot see
         var health = agent.PublicKey is null ? AgentHealth.Joining
             : live?.Status is null || status is not { } current ? AgentHealth.Offline
             : current.Ollama != OllamaState.Running || current.CertificateError is not null || current.Selected?.State == ModelState.Faulting || !(current.CertificateExpiresAt > DateTime.UtcNow) ? AgentHealth.NeedsAttention
             : AgentHealth.Online;
-        return new AgentView(agent, health, status, live?.LastSeen ?? agent.LastSeenAt, actor.IsAdmin || grant is { CanManage: true }, models);
+        return new AgentView(agent, health, status, live?.LastSeen ?? agent.LastSeenAt, canManage, models);
     }
 
     /// <summary>JSON can leave any reference null, and one faulty agent must not break the pages that list all of them.</summary>

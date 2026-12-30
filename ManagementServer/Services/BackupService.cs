@@ -62,6 +62,7 @@ public class BackupService(DatabaseFiles files, SettingsService settings, IDbCon
         await _running.WaitAsync();
         try
         {
+            files.RequireSpace();
             var file = await files.CreateAsync(kind);
             files.Prune((await LoadSettingsAsync()).Keep);
             LastError = null;

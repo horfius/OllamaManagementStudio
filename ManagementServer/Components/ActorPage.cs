@@ -58,7 +58,7 @@ public abstract class ActorPage : ComponentBase
         catch (Exception e)
         {
             LoggerFactory.CreateLogger(GetType()).LogError(e, "Action failed");
-            Error = "Something went wrong. The server log has the details.";
+            Error = DatabaseHealth.Explain(e) ?? "Something went wrong. The server log has the details.";
         }
         finally
         {

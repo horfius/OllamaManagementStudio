@@ -130,6 +130,11 @@
             }
         </dd>
         <dt>Agent version</dt><dd>@(_view.Status?.AgentVersion ?? "Unknown")</dd>
+        @if (_view.Status?.Resources is { } r)
+        {
+            <dt>Disk with the models</dt><dd><Space Total="r.Models?.Total" Free="r.Models?.Free" /></dd>
+            <dt>Memory</dt><dd><Space Total="r.Memory?.Total" Free="r.Memory?.Free" /></dd>
+        }
         <dt>Certificate</dt><dd>@(_view.Status?.CertificateExpiresAt is { } expires ? $"Expires {Format.Date(expires)}" : "None")</dd>
     </dl>
     <AuthorizeView Roles="@AppClaims.AdminRole">

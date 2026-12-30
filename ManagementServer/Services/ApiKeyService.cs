@@ -8,7 +8,7 @@ namespace ManagementServer.Services;
 
 public record TokenResult(TokenResponse? Token, int Status, string? Error);
 
-public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore secrets, TokenService tokens, RevocationService revocations, AgentDirectory agents)
+public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore secrets, TokenService tokens, RevocationService revocations, AgentDirectory agents, DatabaseHealth database)
 {
     private const int MaxKeys = 100;
 
@@ -92,7 +92,7 @@ public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore 
         if (key.RevokedAt is not null || key.ExpiresAt <= now || key.User!.IsDisabled) return null;
 
         if (key.LastUsedAt is null || now - key.LastUsedAt > TimeSpan.FromMinutes(1))
-            await db.ApiKeys.Where(k => k.Id == keyId).ExecuteUpdateAsync(s => s.SetProperty(k => k.LastUsedAt, now));
+            await database.TryWriteAsync(() => db.ApiKeys.Where(k => k.Id == keyId).ExecuteUpdateAsync(s => s.SetProperty(k => k.LastUsedAt, now)));
         return key;
     }
 

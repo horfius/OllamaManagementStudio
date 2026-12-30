@@ -20,8 +20,14 @@
 
     private async Task SubmitAsync()
     {
-        var principal = await Users.SignInAsync(Input!.UserName, Input.Password, Http.DeviceToken());
-        Input.Password = null;
+        System.Security.Claims.ClaimsPrincipal? principal;
+        try { principal = await Users.SignInAsync(Input!.UserName, Input.Password, Http.DeviceToken()); }
+        catch (Exception e) when (DatabaseHealth.Explain(e) is { } reason)
+        {
+            _error = reason; // signing in is recorded, so it can't work either
+            return;
+        }
+        finally { Input!.Password = null; }
         if (principal is null)
         {
             _error = "Username or password is incorrect. After five failed attempts, an account is locked for 10 minutes.";

@@ -40,6 +40,10 @@ public class OllamaOptions
 
     /// <summary>Process mode. Empty searches PATH and the usual install locations.</summary>
     public string? ExecutablePath { get; set; }
+
+    /// <summary>Where Ollama stores models. Only used to report free disk space. Empty means OLLAMA_MODELS or Ollama's default.</summary>
+    public string? ModelsDirectory { get; set; }
+
     public string ServiceName { get; set; } = "Ollama";
     public string UnitName { get; set; } = "ollama.service";
 }
