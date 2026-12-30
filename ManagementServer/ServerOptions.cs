@@ -17,9 +17,13 @@ public class ServerOptions
     /// </summary>
     public string? CertificateDirectory { get; set; }
 
+    public static ServerOptions Read(IConfiguration configuration) => configuration.GetSection("Server").Get<ServerOptions>() ?? new ServerOptions();
+
     public string DataPath => Path.GetFullPath(DataDirectory ?? (OperatingSystem.IsWindows()
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OllamaManagementStudio", "server")
         : "/var/lib/oms-server"));
+
+    public string DatabasePath => Path.Combine(DataPath, "studio.db");
 
     public string SecretsPath => Path.GetFullPath(SecretsDirectory ?? Path.Combine(DataPath, "secrets"));
 }

@@ -22,26 +22,13 @@ public static class ServerApp
     public static async Task<WebApplication> CreateAsync(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        var options = builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new ServerOptions();
+        var options = ServerOptions.Read(builder.Configuration);
 
         // A directory the operator chose keeps its permissions; the default one is always locked down
         if (options.DataDirectory is null || !Directory.Exists(options.DataPath)) SecretStore.CreatePrivateDirectory(options.DataPath);
         SecretStore.CreatePrivateDirectory(options.SecretsPath);
-        var keyRing = Path.Combine(options.SecretsPath, "data-protection");
-        SecretStore.CreatePrivateDirectory(keyRing);
-
-        // Database
-        var connection = new SqliteConnectionStringBuilder { DataSource = Path.Combine(options.DataPath, "studio.db"), ForeignKeys = true }.ToString();
-        builder.Services.AddDbContextFactory<AppDbContext>(o => o.UseSqlite(connection));
-
-        // Secrets
-        var protection = builder.Services.AddDataProtection().SetApplicationName("OllamaManagementStudio").PersistKeysToFileSystem(new DirectoryInfo(keyRing));
-        if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
-        builder.Services.AddSingleton(services =>
-        {
-            using var db = services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext();
-            return new SecretStore(options.SecretsPath, mayCreate: !db.Users.Any());
-        });
+        SecretStore.CreatePrivateDirectory(KeyRing(options));
+        AddStorage(builder.Services, options);
 
         // Application
         builder.Services.AddSingleton<PasswordHasher>();
@@ -180,6 +167,23 @@ public static class ServerApp
         app.MapRazorComponents<App>().AddInteractiveServerRenderMode(o => o.ContentSecurityFrameAncestorsPolicy = null);
 
         return app;
+    }
+
+    private static string KeyRing(ServerOptions options) => Path.Combine(options.SecretsPath, "data-protection");
+
+    /// <summary>The database, and the secrets that protect parts of it.</summary>
+    public static void AddStorage(IServiceCollection services, ServerOptions options)
+    {
+        var connection = new SqliteConnectionStringBuilder { DataSource = options.DatabasePath, ForeignKeys = true }.ToString();
+        services.AddDbContextFactory<AppDbContext>(o => o.UseSqlite(connection));
+
+        var protection = services.AddDataProtection().SetApplicationName("OllamaManagementStudio").PersistKeysToFileSystem(new DirectoryInfo(KeyRing(options)));
+        if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
+        services.AddSingleton(provider =>
+        {
+            using var db = provider.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContext();
+            return new SecretStore(options.SecretsPath, mayCreate: !db.Users.Any());
+        });
     }
 
     /// <summary>Starts listening, and refuses to continue if anything managed to add a plain HTTP endpoint.</summary>

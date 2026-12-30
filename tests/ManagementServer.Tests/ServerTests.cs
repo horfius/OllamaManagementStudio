@@ -606,6 +606,54 @@ public class ServerTests(ServerFixture server)
     }
 }
 
+/// <summary>Works on the only administrator, so it needs a server of its own.</summary>
+public class RecoveryTests : IAsyncLifetime
+{
+    private readonly ServerFixture _server = new();
+    public Task InitializeAsync() => _server.InitializeAsync();
+    public Task DisposeAsync() => _server.DisposeAsync();
+
+    private async Task<(int Code, string Output)> RunAsync(params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in (string[])[typeof(Program).Assembly.Location, .. arguments, $"--Server:DataDirectory={_server.DataDirectory}"]) start.ArgumentList.Add(a);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, await output + await error);
+    }
+
+    [Fact]
+    public async Task The_only_administrator_can_be_recovered_while_the_server_runs()
+    {
+        var users = _server.Get<UserService>();
+        var session = _server.Session(_server.AdminId);
+        for (var i = 0; i < 5; i++) await users.SignInAsync("admin", "wrong password!!");
+
+        // Not while someone else could do it
+        var other = await _server.CreateUserAsync();
+        await users.UpdateAsync(_server.AdminId, other, true, false, [], null);
+        var refused = await RunAsync("reset-admin");
+        Assert.Equal(1, refused.Code);
+        Assert.Contains("more than one administrator", refused.Output);
+        Assert.NotNull(await users.ValidateSessionAsync(session));
+        await users.UpdateAsync(_server.AdminId, other, false, false, [], null);
+
+        var (code, output) = await RunAsync("reset-admin");
+        Assert.True(code == 0, output);
+        var password = Regex.Match(output, "[0-9a-f]{24}").Value;
+        Assert.Null(await users.ValidateSessionAsync(session));
+        Assert.Null(await users.SignInAsync("admin", ServerFixture.AdminPassword));
+        Assert.NotNull(await users.SignInAsync("admin", password)); // also lifts the lock
+        await using var db = _server.Db();
+        Assert.True((await db.Users.SingleAsync(u => u.Id == _server.AdminId)).MustChangePassword);
+        Assert.True(await db.AuditEvents.AnyAsync(e => e.Action == "user.reset-admin"));
+
+        Assert.Contains("Unknown command", (await RunAsync("reset-admni")).Output);
+    }
+}
+
 /// <summary>Uses up rate limits, so it needs a server of its own.</summary>
 public class RateLimitTests : IAsyncLifetime
 {

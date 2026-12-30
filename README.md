@@ -110,6 +110,16 @@ dotnet build Client -t:PublishPackage -c Release -p:PackageSource=https://api.nu
 
 `PackageSource` can also be a folder. `dotnet pack Client -c Release` only creates the package, in `publish/packages`.
 
+## Recover the administrator password
+
+If you are the only administrator and have lost your password, run this on the server while it is running:
+
+```
+docker compose exec server dotnet ManagementServer.dll reset-admin
+```
+
+Without Docker, run `ManagementServer reset-admin` with the server's settings, under the account that runs the server. It prints a temporary password, ends your sessions, and is recorded in the audit log. It refuses while another active administrator exists, because they can reset your password under **Users**.
+
 ## Back up
 
 Back up the server's data directory (`/data` in Docker, `%ProgramData%\OllamaManagementStudio\server` on Windows, `/var/lib/oms-server` on Linux), and keep its `secrets` folder in a separate place. Without `secrets`, no password, API key or stored certificate can be used.
