@@ -18,6 +18,7 @@ Manage Ollama on many machines from one place, and put real authentication in fr
 | `ManagementServer/` | Blazor Interactive Server UI, token API, agent hub, EF Core SQLite |
 | `AgentService/` | TLS reverse proxy, Ollama lifecycle, outbound link to the server |
 | `Shared/` | Wire contracts, model-name rules, EST client, certificate trust |
+| `Client/` | NuGet library for applications: agent discovery and tokens. Shares no code with the server, only the JSON format |
 | `tests/` | Unit and in-process integration tests |
 
 ## Decisions

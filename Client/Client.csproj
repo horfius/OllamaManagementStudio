@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>OllamaManagementStudio.Client</AssemblyName>
+    <RootNamespace>OllamaManagementStudio.Client</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <PackageId>OllamaManagementStudio.Client</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>horfius</Authors>
+    <Description>Finds the Ollama agents managed by an Ollama Management Studio server and calls them with short-lived tokens obtained from an API key.</Description>
+    <PackageTags>ollama;llm;client</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <!-- Keeps folder names of the building machine out of the package -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+    <PackageOutputPath>$(MSBuildThisFileDirectory)..\publish\packages</PackageOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0" />
+    <None Include="README.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+
+  <!--
+    dotnet build Client -t:PublishPackage -c Release -p:PackageSource=URL_OR_FOLDER [-p:Version=1.2.3]
+    The feed's key comes from the environment variable NUGET_API_KEY, so it never appears in a command or log.
+  -->
+  <Target Name="PublishPackage" DependsOnTargets="Build;Pack">
+    <Error Condition="'$(PackageSource)' == ''" Text="Set PackageSource to a feed, for example -p:PackageSource=https://api.nuget.org/v3/index.json, or to a folder." />
+    <PropertyGroup>
+      <!-- The shell fills in the key, because MSBuild prints the command when it fails -->
+      <_PushKey Condition="'$(NUGET_API_KEY)' != '' and '$(OS)' == 'Windows_NT'"> --api-key "%25NUGET_API_KEY%25"</_PushKey>
+      <_PushKey Condition="'$(NUGET_API_KEY)' != '' and '$(OS)' != 'Windows_NT'"> --api-key "$NUGET_API_KEY"</_PushKey>
+    </PropertyGroup>
+    <Exec Command="dotnet nuget push &quot;$(PackageOutputPath)/$(PackageId).$(PackageVersion).nupkg&quot; --source &quot;$(PackageSource)&quot;$(_PushKey)" EchoOff="true" />
+  </Target>
+</Project>

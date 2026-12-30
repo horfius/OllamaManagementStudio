@@ -71,6 +71,8 @@ base="https://localhost:$aport"
 until_ok "joined, got a certificate from the CA, accepts an API key" 60 https -f "$base/api/tags" -H "$admin" || { docker logs omst-agent; exit 1; }
 until_ok "started Ollama" 60 https -f "$base/ollama/health" -H "$admin" || exit 1
 check "health check command" 0 "$(docker exec omst-agent /opt/oms-agent/AgentService healthcheck >/dev/null 2>&1; echo $?)"
+listed() { curl -sk "https://localhost:$sport/api/v1/agents" -H "$admin" | grep -q '"status":"online"'; }
+until_ok "key lists the online agent" 30 listed
 check "no key" 401 "$(code "$base/api/tags")"
 docker run --rm --name omst-probe --network omst --entrypoint /bin/bash "$agent" -c 'exec 3<>/dev/tcp/agent/11434' >/dev/null 2>&1
 check "Ollama is unreachable from another container" 1 $?

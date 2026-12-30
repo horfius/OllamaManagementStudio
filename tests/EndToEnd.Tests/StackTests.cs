@@ -172,6 +172,25 @@ public class StackTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.Forbidden, (await app.PostAsJsonAsync("/api/chat", new { model = "secret" })).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await app.PostAsJsonAsync("/api/pull", new { model = "llama3" })).StatusCode);
         }
+
+        // The client library, against the real server and agent
+        var handler = new SocketsHttpHandler { SslOptions = { RemoteCertificateValidationCallback = (_, c, chain, e) =>
+            CertificateTrust.Validate(c, chain, e, [_ca.Root, .. CertificateTrust.LoadPem(_server.Get<ServerCertificateService>().AnchorPem)]) } };
+        using var http = new HttpClient(handler);
+        var studio = new OllamaManagementStudio.Client.StudioClient(http, new() { ServerUrl = new Uri(_server.Url), ApiKey = key });
+        var found = (await studio.FindAgentsWithModelAsync("llama3")).Single();
+        Assert.Equal(("box", id), (found.Name, found.Id));
+        Assert.Equal("llama3:latest", found.Models.Single().Name);
+        using (var ollama = studio.CreateAgentClient(found))
+        {
+            using var response = await ollama.SendAsync(new HttpRequestMessage(HttpMethod.Post, "api/chat") { Content = JsonContent.Create(new { model = "llama3" }) }, HttpCompletionOption.ResponseHeadersRead);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            var clock = Stopwatch.StartNew();
+            Assert.Contains("0", await reader.ReadLineAsync());
+            await reader.ReadToEndAsync();
+            Assert.True(clock.ElapsedMilliseconds > 300, "the library buffered the reply instead of streaming it");
+            Assert.Equal(HttpStatusCode.Forbidden, (await ollama.PostAsJsonAsync("api/chat", new { model = "secret" })).StatusCode);
+        }
         using (var anonymous = AgentClient("nonsense")) Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/tags")).StatusCode);
         Assert.DoesNotContain(_ollamaRequests, r => r.Contains("Bearer"));
 

@@ -14,6 +14,7 @@
     <Compile Include="..\ManagementServer.Tests\ServerFixture.cs;..\ManagementServer.Tests\FakeCa.cs" LinkBase="Shared" />
     <ProjectReference Include="..\..\ManagementServer\ManagementServer.csproj" />
     <ProjectReference Include="..\..\Shared\Shared.csproj" />
+    <ProjectReference Include="..\..\Client\Client.csproj" />
     <!-- Built, but run as its own process -->
     <ProjectReference Include="..\..\AgentService\AgentService.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>

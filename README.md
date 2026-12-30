@@ -96,6 +96,18 @@ curl -X POST https://studio.lan:7443/api/v1/token -H "Authorization: Bearer $OMS
   -H "Content-Type: application/json" -d '{"agent":"gpu-box-1"}'
 ```
 
+### From .NET
+
+The [client library](Client/README.md) finds agents and handles tokens, with or without dependency injection. It uses `GET /api/v1/agents`, which takes an API key like the token endpoint and lists the agents, permissions and models that key can use.
+
+To publish it as a NuGet package, set the environment variable `NUGET_API_KEY` if the feed needs a key, then run:
+
+```
+dotnet build Client -t:PublishPackage -c Release -p:Version=0.1.0 -p:PackageSource=https://api.nuget.org/v3/index.json
+```
+
+`PackageSource` can also be a folder. `dotnet pack Client -c Release` only creates the package, in `publish/packages`.
+
 ## Back up
 
 Back up the server's data directory (`/data` in Docker, `%ProgramData%\OllamaManagementStudio\server` on Windows, `/var/lib/oms-server` on Linux), and keep its `secrets` folder in a separate place. Without `secrets`, no password, API key or stored certificate can be used.

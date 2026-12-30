@@ -21,11 +21,17 @@ public static class ApiEndpoints
         // The key is accepted only in a header, because URLs end up in logs
         credentials.MapPost(ServerRoutes.Token, async (HttpContext http, ApiKeyService keys, [FromBody] TokenRequest? request) =>
         {
-            var authorization = http.Request.Headers.Authorization.ToString();
-            var key = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authorization[7..].Trim() : http.Request.Headers["X-Api-Key"].ToString();
-            var result = await keys.ExchangeAsync(key, request?.Agent);
+            var result = await keys.ExchangeAsync(ReadApiKey(http.Request), request?.Agent);
             http.Response.Headers.CacheControl = "no-store";
             return result.Token is not null ? Results.Json(result.Token) : Results.Json(new { error = result.Error }, statusCode: result.Status);
+        });
+
+        credentials.MapGet(ServerRoutes.Agents, async (HttpContext http, ApiKeyService keys) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return await keys.ListAgentsAsync(ReadApiKey(http.Request)) is { } agents
+                ? Results.Json(agents)
+                : Results.Json(new { error = "The API key is not valid." }, statusCode: 401);
         });
 
         var agentSignIn = app.MapGroup("").RequireRateLimiting(AgentRateLimit).DisableAntiforgery();
@@ -39,5 +45,11 @@ public static class ApiEndpoints
             await tokens.VerifyAssertionAsync(request.Assertion) is { } agent
                 ? Results.Json(new TokenResponse(tokens.CreateHubToken(agent), "Bearer", (int)TokenConstants.AccessTokenLifetime.TotalSeconds))
                 : Results.Json(new { error = "The agent could not be verified." }, statusCode: 401));
+    }
+
+    private static string ReadApiKey(HttpRequest request)
+    {
+        var authorization = request.Headers.Authorization.ToString();
+        return authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? authorization[7..].Trim() : request.Headers["X-Api-Key"].ToString();
     }
 }

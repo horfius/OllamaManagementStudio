@@ -189,6 +189,42 @@ public class ServerTests(ServerFixture server)
     }
 
     [Fact]
+    public async Task Key_lists_only_the_agents_and_models_it_can_use()
+    {
+        var agent = await server.JoinAsync();
+        var second = await server.JoinAsync();
+        var hidden = await server.JoinAsync();
+        var (joining, _) = await server.Get<AgentDirectory>().CreateAsync(server.AdminId, "joining" + agent.Name, "x.lan", 1);
+        var user = await server.CreateUserAsync(new GrantInput(agent.Id, ["mine"], false), new GrantInput(second.Id, ["*"], true), new GrantInput(joining, ["*"], true));
+        await using var hub = await agent.ConnectAsync();
+        await hub.InvokeAsync<AgentWelcome>(nameof(IAgentHub.Hello), TestAgent.Status("mine:latest", "secret:latest") with { Selected = new SelectedModel("secret:latest", ModelState.Running, null) });
+
+        async Task<(HttpStatusCode Status, string Body)> ListAsync(string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ServerRoutes.Agents) { Headers = { { "Authorization", "Bearer " + key } } };
+            using var response = await server.Http.SendAsync(request);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        var (status, body) = await ListAsync(await Keys.CreateAsync(user, "k", null, null, Scopes.All));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.DoesNotContain("secret", body);
+        var listed = System.Text.Json.JsonSerializer.Deserialize<List<AgentListing>>(body)!;
+        Assert.Equal(new[] { agent.Id, second.Id }.Order(), listed.Select(a => a.Id).Order());
+        var online = listed.Single(a => a.Id == agent.Id);
+        Assert.Equal("online", online.Status);
+        Assert.Equal([Scopes.Infer], online.Permissions);
+        Assert.Equal("mine:latest", online.Models.Single().Name);
+        Assert.Null(online.RunningModel);
+        Assert.Equal("offline", listed.Single(a => a.Id == second.Id).Status);
+        Assert.Equal(Scopes.All.Order(), listed.Single(a => a.Id == second.Id).Permissions.Order());
+
+        // A key made for one agent lists only that one, and one with nothing left to do there lists nothing
+        Assert.Equal(second.Id, System.Text.Json.JsonSerializer.Deserialize<List<AgentListing>>((await ListAsync(await Keys.CreateAsync(user, "one", null, second.Id, Scopes.All))).Body)!.Single().Id);
+        Assert.Equal("[]", (await ListAsync(await Keys.CreateAsync(user, "none", null, agent.Id, [Scopes.Control]))).Body);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await ListAsync("oms_nonsense")).Status);
+    }
+
+    [Fact]
     public async Task Token_issued_right_after_an_access_change_is_newer_than_the_revocation()
     {
         var agent = await server.JoinAsync();

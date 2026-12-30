@@ -8,7 +8,7 @@ namespace ManagementServer.Services;
 
 public record TokenResult(TokenResponse? Token, int Status, string? Error);
 
-public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore secrets, TokenService tokens, RevocationService revocations)
+public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore secrets, TokenService tokens, RevocationService revocations, AgentDirectory agents)
 {
     public async Task<List<ApiKey>> ListOwnAsync(Guid actorId)
     {
@@ -53,22 +53,49 @@ public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore 
         await revocations.RevokeAsync(keyId: keyId);
     }
 
+    /// <summary>The joined agents a key can use, or null if the key is not valid.</summary>
+    public async Task<List<AgentListing>?> ListAgentsAsync(string? presented)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        if (await FindValidAsync(db, presented) is not { } key) return null;
+        return [.. (await agents.ListAsync(key.UserId))
+            .Where(a => a.Health != AgentHealth.Joining && (key.AgentId is null || key.AgentId == a.Agent.Id))
+            .Select(a => (View: a, Scopes: EffectiveScopes(key, a.CanManage)))
+            .Where(a => a.Scopes.Length > 0)
+            .Select(a => new AgentListing(a.View.Agent.Id, a.View.Agent.Name, a.View.Agent.Url,
+                a.View.Health switch { AgentHealth.Online => "online", AgentHealth.NeedsAttention => "needs_attention", _ => "offline" },
+                a.View.LastSeen, a.Scopes,
+                [.. (a.View.Status?.Models ?? []).Select(m => new AgentListingModel(m.Name, m.Size, m.ParameterSize, m.Quantization))],
+                a.View.Status?.Selected is { State: ModelState.Running } selected ? selected.Name : null))];
+    }
+
+    private async Task<ApiKey?> FindValidAsync(AppDbContext db, string? presented)
+    {
+        if (!ApiKeySecret.TryParse(presented, out var keyId, out var secret)) return null;
+        var key = await db.ApiKeys.Include(k => k.User).SingleOrDefaultAsync(k => k.Id == keyId);
+        var hash = ApiKeySecret.Hash(secret, secrets);
+        if (key is null || !CryptographicOperations.FixedTimeEquals(hash, key.SecretHash)) return null;
+        var now = DateTime.UtcNow;
+        if (key.RevokedAt is not null || key.ExpiresAt <= now || key.User!.IsDisabled) return null;
+
+        if (key.LastUsedAt is null || now - key.LastUsedAt > TimeSpan.FromMinutes(1))
+            await db.ApiKeys.Where(k => k.Id == keyId).ExecuteUpdateAsync(s => s.SetProperty(k => k.LastUsedAt, now));
+        return key;
+    }
+
+    /// <summary>A key can only narrow what its owner may do.</summary>
+    private static string[] EffectiveScopes(ApiKey key, bool canManage) => [.. key.Scopes.Intersect(canManage ? Scopes.All : [Scopes.Infer])];
+
     /// <summary>Exchanges an API key for a token limited to one agent and to what the owner may do there now.</summary>
     public async Task<TokenResult> ExchangeAsync(string? presented, string? agentRef)
     {
         var unauthorized = new TokenResult(null, 401, "The API key is not valid.");
-        if (!ApiKeySecret.TryParse(presented, out var keyId, out var secret)) return unauthorized;
-
         await using var db = await factory.CreateDbContextAsync();
-        var key = await db.ApiKeys.Include(k => k.User).SingleOrDefaultAsync(k => k.Id == keyId);
-        var hash = ApiKeySecret.Hash(secret, secrets);
-        if (key is null || !CryptographicOperations.FixedTimeEquals(hash, key.SecretHash)) return unauthorized;
-        var now = DateTime.UtcNow;
-        if (key.RevokedAt is not null || key.ExpiresAt <= now || key.User!.IsDisabled) return unauthorized;
+        if (await FindValidAsync(db, presented) is not { } key) return unauthorized;
 
         var usable = db.Agents.Include(a => a.Grants.Where(g => g.UserId == key.UserId)).AsNoTracking();
         if (key.AgentId is { } only) usable = usable.Where(a => a.Id == only);
-        if (!key.User.IsAdmin) usable = usable.Where(a => a.Grants.Any(g => g.UserId == key.UserId));
+        if (!key.User!.IsAdmin) usable = usable.Where(a => a.Grants.Any(g => g.UserId == key.UserId));
 
         Agent? agent;
         if (string.IsNullOrWhiteSpace(agentRef))
@@ -86,16 +113,12 @@ public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore 
         if (agent is null) return new(null, 403, "This key has no access to that agent.");
 
         var grant = agent.Grants.SingleOrDefault();
-        string[] allowed = key.User.IsAdmin || grant!.CanManage ? Scopes.All : [Scopes.Infer];
-        var scopes = key.Scopes.Intersect(allowed).ToArray();
+        var scopes = EffectiveScopes(key, key.User.IsAdmin || grant!.CanManage);
         if (scopes.Length == 0) return new(null, 403, "This key has no permissions on that agent.");
         string[] models = key.User.IsAdmin ? [TokenConstants.AllModels] : grant!.Models;
 
-        if (key.LastUsedAt is null || now - key.LastUsedAt > TimeSpan.FromMinutes(1))
-            await db.ApiKeys.Where(k => k.Id == keyId).ExecuteUpdateAsync(s => s.SetProperty(k => k.LastUsedAt, now));
-
         // Agents refuse tokens issued in the same second as a revocation, so one issued right now would be dead on arrival
-        if (await db.Revocations.Where(r => r.KeyId == keyId || r.UserId == key.UserId).MaxAsync(r => (DateTime?)r.At) is { } revoked)
+        if (await db.Revocations.Where(r => r.KeyId == key.Id || r.UserId == key.UserId).MaxAsync(r => (DateTime?)r.At) is { } revoked)
         {
             var usableFrom = DateTimeOffset.FromUnixTimeSeconds(new DateTimeOffset(revoked).ToUnixTimeSeconds() + 1).UtcDateTime;
             var wait = usableFrom - DateTime.UtcNow;
