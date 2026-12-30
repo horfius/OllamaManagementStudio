@@ -18,8 +18,10 @@ public static class ServerCommands
             {
                 ["healthcheck"] => await CheckHealthAsync(),
                 ["reset-admin", .. var rest] => await ResetAdminAsync(rest),
+                ["rollback", [not '-', ..] name, .. var rest] => await RollBackAsync(name, rest),
+                ["rollback", .. var rest] => ListBackups(rest),
                 [['-', ..], ..] or [] => null, // settings such as --Server:Port=7443
-                [var unknown, ..] => throw new UserErrorException($"Unknown command \"{unknown}\". Commands: reset-admin, healthcheck. Without a command, the server starts."),
+                [var unknown, ..] => throw new UserErrorException($"Unknown command \"{unknown}\". Commands: reset-admin, rollback, healthcheck. Without a command, the server starts."),
             };
         }
         catch (Exception e) when (e is UserErrorException or InvalidOperationException or IOException or UnauthorizedAccessException or DbUpdateException or Microsoft.Data.Sqlite.SqliteException)
@@ -39,6 +41,25 @@ public static class ServerCommands
         ServerApp.AddStorage(builder.Services, options);
         builder.Services.AddSingleton<PasswordHasher>();
         return builder.Services.BuildServiceProvider();
+    }
+
+    private static DatabaseFiles Files(string[] args) => new(ServerOptions.Read(WebApplication.CreateBuilder(args).Configuration));
+
+    private static int ListBackups(string[] args)
+    {
+        var backups = Files(args).List();
+        Console.WriteLine(backups.Count == 0 ? "There are no backups." : "Backups, newest first. Stop the server, then run \"rollback NAME\" or \"rollback latest\".");
+        foreach (var b in backups) Console.WriteLine($"{b.Name}  {b.CreatedAt:yyyy-MM-dd HH:mm} UTC  {b.Size / 1024} KB");
+        return 0;
+    }
+
+    private static async Task<int> RollBackAsync(string name, string[] args)
+    {
+        var (restored, replaced) = await Files(args).RollBackAsync(name);
+        Console.WriteLine($"The database is now the one from {restored.CreatedAt:yyyy-MM-dd HH:mm} UTC ({restored.Name}).");
+        Console.WriteLine(replaced is null ? "The previous database could not be read; its file is in the backup folder." : $"The previous one is kept as {replaced.Name}.");
+        Console.WriteLine("Everyone has to sign in again. API keys revoked since then stay revoked, but deleted users and old passwords are back: check the Users page.");
+        return 0;
     }
 
     /// <summary>For a lost password when nobody else can reset it.</summary>

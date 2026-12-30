@@ -1,0 +1,82 @@
+@page "/backups"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode InteractiveServer
+@inherits ActorPage
+@inject BackupService Service
+@inject ServerOptions Options
+<PageTitle>Backups – Ollama Management Studio</PageTitle>
+<div class="heading">
+    <h1>Backups</h1>
+    <button class="primary" disabled="@Busy" @onclick="BackUpAsync">Back up now</button>
+</div>
+<Message Error="@Error" Notice="@Notice" />
+@if (Service.LastError is { } problem)
+{
+    <p class="message warn" role="alert">The last backup failed: @problem</p>
+}
+<p>Copies of the database: users, keys, agents, settings and the audit log. Models are not included.</p>
+<p class="message warn">A copy can only be used together with this server's <code>secrets</code> folder. Keep a copy of <code>@Options.SecretsPath</code> somewhere else, separate from these files.</p>
+
+<form class="panel narrow" @onsubmit="SaveAsync">
+    <h2>Schedule</h2>
+    <label>Back up automatically
+        <select @bind="_hours">
+            <option value="0">Never</option>
+            <option value="6">Every 6 hours</option>
+            <option value="24">Every day</option>
+            <option value="168">Every week</option>
+        </select>
+    </label>
+    <label>Copies to keep<input type="number" min="1" max="@BackupService.MaxKeep" @bind="_keep" required aria-describedby="keep-hint" /></label>
+    <p class="hint" id="keep-hint">The oldest copies beyond this number are deleted, whatever made them.</p>
+    <button class="primary" disabled="@Busy">Save</button>
+</form>
+
+<h2>Copies</h2>
+@if (Loaded && _files.Count == 0)
+{
+    <p class="empty">No backups yet.</p>
+}
+else if (_files.Count > 0)
+{
+    <div class="scroll">
+        <table>
+            <thead><tr><th scope="col">Time</th><th scope="col">Made</th><th scope="col" class="num">Size</th><th scope="col">Name</th></tr></thead>
+            <tbody>
+            @foreach (var f in _files)
+            {
+                <tr>
+                    <td>@Format.Time(f.CreatedAt)</td>
+                    <td>@(f.Kind switch { BackupKind.Auto => "Automatically", BackupKind.Manual => "By an administrator", BackupKind.Upgrade => "Before an upgrade", _ => "Before a rollback" })</td>
+                    <td class="num">@Format.Bytes(f.Size)</td>
+                    <td><code>@f.Name</code></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}
+<h2>Roll back</h2>
+<p>This is done on the server itself, while it is stopped. The current database is copied first, so you can undo it. With Docker Compose:</p>
+<Secret Label="Stop, roll back, start again" Value="docker compose stop server; docker compose run --rm server rollback latest; docker compose start server" />
+<p class="hint">Use a name from the list instead of <code>latest</code> to choose another copy. Without Docker, run <code>ManagementServer rollback latest</code>.</p>
+@code {
+    private List<BackupFile> _files = [];
+    private int _hours, _keep;
+
+    protected override async Task LoadAsync()
+    {
+        (var settings, _files) = await Service.GetAsync(ActorId);
+        (_hours, _keep) = (settings.EveryHours ?? 0, settings.Keep);
+    }
+
+    private async Task SaveAsync()
+    {
+        if (await RunAsync(async () => { await Service.SaveSettingsAsync(ActorId, new(_hours == 0 ? null : _hours, _keep)); await LoadAsync(); })) Notice = "Saved.";
+    }
+
+    private async Task BackUpAsync()
+    {
+        if (await RunAsync(async () => { await Service.BackUpNowAsync(ActorId); await LoadAsync(); })) Notice = "Backup created.";
+    }
+}

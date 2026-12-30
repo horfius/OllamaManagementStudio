@@ -108,5 +108,15 @@ until_ok "both work again with their volumes" 60 https -f "$base/api/tags" -H "$
 start=$SECONDS; docker stop omst-agent >/dev/null; check "agent stops cleanly" yes "$([ $((SECONDS - start)) -lt 10 ] && echo yes || echo no)"
 check "no secrets in the logs" 0 "$( { docker logs omst-server; docker logs omst-agent; } 2>&1 | grep -cE "$(value TOKEN)|$(value ADMIN_KEY)")"
 
+echo "== Roll back"
+command_on_data() { docker run --rm --read-only --tmpfs /tmp $hardened -v omst-data:/data -v omst-certs:/certs:ro "$server" "$@" 2>&1; }
+check "lists the copy" 1 "$(command_on_data rollback | grep -c -- '-manual.db')"
+check "refuses while the server runs" 1 "$(command_on_data rollback latest | grep -c 'in use by a running server')"
+docker stop omst-server >/dev/null
+check "rolls back" 1 "$(command_on_data rollback latest | grep -c 'The database is now the one from')"
+docker start omst-server >/dev/null; sport=$(docker port omst-server 7443 | sed 's/.*://')
+until_ok "starts with the older database" 30 https -f "https://localhost:$sport/api/v1/agents" -H "$admin"
+check "resets the only administrator" 1 "$(docker exec omst-server dotnet ManagementServer.dll reset-admin | grep -c 'Sign in as admin')"
+
 [ $failed = 0 ] && echo "PASSED" || { echo "FAILED"; echo "--- agent log"; docker logs omst-agent 2>&1 | tail -60; }
 exit $failed

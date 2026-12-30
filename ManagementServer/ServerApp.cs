@@ -19,6 +19,7 @@ namespace ManagementServer;
 
 public static class ServerApp
 {
+    /// <exception cref="UserErrorException">The database is in use by another server, or was made by a newer version.</exception>
     public static async Task<WebApplication> CreateAsync(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -28,6 +29,19 @@ public static class ServerApp
         if (options.DataDirectory is null || !Directory.Exists(options.DataPath)) SecretStore.CreatePrivateDirectory(options.DataPath);
         SecretStore.CreatePrivateDirectory(options.SecretsPath);
         SecretStore.CreatePrivateDirectory(KeyRing(options));
+        var files = new DatabaseFiles(options);
+        var exclusive = files.Lock();
+        try { return await CreateAsync(builder, options, files, exclusive); }
+        catch
+        {
+            exclusive.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<WebApplication> CreateAsync(WebApplicationBuilder builder, ServerOptions options, DatabaseFiles files, IDisposable exclusive)
+    {
+        builder.Services.AddSingleton(files);
         AddStorage(builder.Services, options);
 
         // Application
@@ -42,6 +56,9 @@ public static class ServerApp
         builder.Services.AddSingleton<AgentDirectory>();
         builder.Services.AddSingleton<CommandService>();
         builder.Services.AddSingleton<CertificateIssuer>();
+        builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton<BackupService>();
+        builder.Services.AddHostedService(s => s.GetRequiredService<BackupService>());
         builder.Services.AddHostedService<MaintenanceService>();
         builder.Services.AddHostedService<CertificateFolderWatcher>();
 
@@ -114,9 +131,15 @@ public static class ServerApp
         });
 
         var app = builder.Build();
+        app.Lifetime.ApplicationStopped.Register(exclusive.Dispose);
 
         await using (var db = await app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
         {
+            if (await DatabaseFiles.NeedsUpgradeAsync(db))
+            {
+                var copy = await files.CreateAsync(BackupKind.Upgrade);
+                app.Logger.LogInformation("Upgrading the database. Its previous state is in {Backup}", copy.Name);
+            }
             await db.Database.MigrateAsync();
             await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL;");
         }

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
+using ManagementServer.Data;
 using ManagementServer.Security;
 using ManagementServer.Services;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -64,7 +65,7 @@ public class ServerTests(ServerFixture server)
         Assert.Contains("__Host-oms", response.Headers.GetValues("Set-Cookie").First(c => c.Contains("oms")));
 
         var agent = await server.JoinAsync();
-        foreach (var path in new[] { "/agents", "/users", "/certificates", "/account", "/audit", "/agents/join", $"/agents/{agent.Id}" })
+        foreach (var path in new[] { "/agents", "/users", "/certificates", "/account", "/audit", "/backups", "/agents/join", $"/agents/{agent.Id}" })
         {
             var page = await http.GetAsync(path);
             Assert.True(page.IsSuccessStatusCode, $"{path}: {page.StatusCode}");
@@ -651,6 +652,116 @@ public class RecoveryTests : IAsyncLifetime
         Assert.True(await db.AuditEvents.AnyAsync(e => e.Action == "user.reset-admin"));
 
         Assert.Contains("Unknown command", (await RunAsync("reset-admni")).Output);
+    }
+}
+
+/// <summary>Stops and replaces the server's database, so it needs a server of its own.</summary>
+public class BackupTests : IAsyncLifetime
+{
+    private readonly ServerFixture _server = new();
+    private DatabaseFiles Files => new(new ServerOptions { DataDirectory = _server.DataDirectory });
+    public Task InitializeAsync() => _server.InitializeAsync();
+    public Task DisposeAsync() => _server.DisposeAsync();
+
+    [Fact]
+    public async Task Copies_are_made_on_schedule_and_on_request_and_limited()
+    {
+        var backups = _server.Get<BackupService>();
+        await backups.RunIfDueAsync();
+        await backups.RunIfDueAsync(); // not due again
+        Assert.Equal(BackupKind.Auto, Assert.Single(Files.List()).Kind);
+
+        await backups.SaveSettingsAsync(_server.AdminId, new(null, 2));
+        Assert.Equal(new BackupSettings(null, 2), (await backups.GetAsync(_server.AdminId)).Settings);
+        for (var i = 0; i < 3; i++) await backups.BackUpNowAsync(_server.AdminId);
+        Assert.Equal([BackupKind.Manual, BackupKind.Manual], Files.List().Select(f => f.Kind));
+
+        var user = await _server.CreateUserAsync();
+        await Assert.ThrowsAsync<AccessDeniedException>(() => backups.GetAsync(user));
+        await Assert.ThrowsAsync<AccessDeniedException>(() => backups.BackUpNowAsync(user));
+        await Assert.ThrowsAsync<AccessDeniedException>(() => backups.SaveSettingsAsync(user, new(1, 1)));
+        await Assert.ThrowsAsync<UserErrorException>(() => backups.SaveSettingsAsync(_server.AdminId, new(1, 0)));
+
+        // A failure is shown and does not stop anything
+        Directory.Delete(Path.Combine(_server.DataDirectory, "backups"), true);
+        await File.WriteAllTextAsync(Path.Combine(_server.DataDirectory, "backups"), "in the way");
+        await Assert.ThrowsAsync<UserErrorException>(() => backups.BackUpNowAsync(_server.AdminId));
+        Assert.NotNull(backups.LastError);
+        File.Delete(Path.Combine(_server.DataDirectory, "backups"));
+        await backups.BackUpNowAsync(_server.AdminId);
+        Assert.Null(backups.LastError);
+    }
+
+    [Fact]
+    public async Task Rolls_back_without_reviving_revoked_keys()
+    {
+        var keys = _server.Get<ApiKeyService>();
+        var agent = await _server.JoinAsync();
+        var revoked = await keys.CreateAsync(_server.AdminId, "revoked later", null, null, [Scopes.Infer]);
+        var kept = await keys.CreateAsync(_server.AdminId, "kept", null, null, [Scopes.Infer]);
+        var session = _server.Session(_server.AdminId);
+        var copy = await _server.Get<BackupService>().BackUpNowAsync(_server.AdminId);
+        await keys.RevokeAsync(_server.AdminId, (await keys.ListOwnAsync(_server.AdminId)).Single(k => k.Name == "revoked later").Id);
+        var later = await _server.CreateUserAsync();
+
+        await Assert.ThrowsAsync<UserErrorException>(() => Files.RollBackAsync("latest")); // still running
+        await _server.App.StopAsync();
+        await Assert.ThrowsAsync<UserErrorException>(() => Files.RollBackAsync("../studio.db"));
+        var (restored, replaced) = await Files.RollBackAsync("latest");
+        Assert.Equal(copy.Name, restored.Name);
+
+        await using (var app = await ServerFixture.StartAsync(_server.DataDirectory, _server.Port))
+        {
+            await using var db = await app.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync();
+            Assert.Null(await db.Users.FindAsync(later));
+            Assert.True(await db.AuditEvents.AnyAsync(e => e.Action == "database.rollback"));
+            using var http = _server.CreateClient();
+            async Task<HttpStatusCode> UseAsync(string key)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, ServerRoutes.Token) { Content = JsonContent.Create(new { agent = agent.Name }), Headers = { { "Authorization", "Bearer " + key } } };
+                return (await http.SendAsync(request)).StatusCode;
+            }
+            Assert.Equal(HttpStatusCode.Unauthorized, await UseAsync(revoked));
+            Assert.Equal(HttpStatusCode.OK, await UseAsync(kept));
+            var users = app.Services.GetRequiredService<UserService>();
+            Assert.Null(await users.ValidateSessionAsync(session));
+            Assert.NotNull(await users.SignInAsync("admin", ServerFixture.AdminPassword));
+            await app.StopAsync();
+        }
+
+        // And forward again
+        await Files.RollBackAsync(replaced!.Name);
+        await using var again = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path.Combine(_server.DataDirectory, "studio.db")};Pooling=false").Options);
+        Assert.NotNull(await again.Users.FindAsync(later));
+    }
+
+    [Fact]
+    public async Task A_damaged_copy_changes_nothing()
+    {
+        var copy = await _server.Get<BackupService>().BackUpNowAsync(_server.AdminId);
+        await _server.App.StopAsync();
+        await File.WriteAllTextAsync(Path.Combine(_server.DataDirectory, "backups", copy.Name), "not a database, but long enough to be read as one: " + new string('x', 5000));
+        Assert.Contains("damaged", (await Assert.ThrowsAsync<UserErrorException>(() => Files.RollBackAsync(copy.Name))).Message);
+        await using var app = await ServerFixture.StartAsync(_server.DataDirectory, _server.Port);
+        Assert.NotNull(await app.Services.GetRequiredService<UserService>().SignInAsync("admin", ServerFixture.AdminPassword));
+        await app.StopAsync();
+    }
+
+    [Fact]
+    public async Task An_upgrade_makes_a_copy_and_an_older_version_refuses_a_newer_database()
+    {
+        var directory = Directory.CreateTempSubdirectory("oms-upgrade-").FullName;
+        var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlite($"Data Source={Path.Combine(directory, "studio.db")};Pooling=false").Options;
+        await using (var db = new AppDbContext(options)) await Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>(db.Database).MigrateAsync("Initial");
+
+        var port = ServerFixture.FreePort();
+        await using (var app = await ServerFixture.StartAsync(directory, port)) await app.StopAsync();
+        Assert.Equal(BackupKind.Upgrade, Assert.Single(new DatabaseFiles(new ServerOptions { DataDirectory = directory }).List()).Kind);
+
+        await using (var db = new AppDbContext(options)) await db.Database.ExecuteSqlRawAsync("INSERT INTO __EFMigrationsHistory VALUES ('99990101000000_Future', '99.0')");
+        Assert.Contains("newer version", (await Assert.ThrowsAsync<UserErrorException>(() => ServerFixture.StartAsync(directory, port))).Message);
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try { Directory.Delete(directory, true); } catch (IOException) { }
     }
 }
 

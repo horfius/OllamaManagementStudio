@@ -122,8 +122,27 @@ Without Docker, run `ManagementServer reset-admin` with the server's settings, u
 
 ## Back up
 
-Back up the server's data directory (`/data` in Docker, `%ProgramData%\OllamaManagementStudio\server` on Windows, `/var/lib/oms-server` on Linux), and keep its `secrets` folder in a separate place. Without `secrets`, no password, API key or stored certificate can be used.
-On Windows, `secrets` is also tied to the Windows account that runs the server, so a backup can't be restored under another account.
+The server copies its database every day and before every upgrade, and keeps the 7 latest copies. Change this under **Backups**, where you can also make a copy at any time. The copies are in `backups` in the data directory (`/data` in Docker); set `Server__BackupDirectory` to put them on another disk.
+
+Two things to do yourself:
+
+- **Copy the `secrets` folder** from the data directory to a separate, safe place, and again every three months, because the server adds a new key about that often. Without it no backup can be used. Anyone who has both can read every stored secret, so don't keep them together. On Windows, `secrets` only works under the account that ran the server.
+- **Copy the backups to another machine**, since these don't survive a broken disk. Don't copy `studio.db` itself while the server runs; the result would be incomplete.
+
+An agent's data directory contains its private keys, so treat copies of it as secret. It needs no backup: join the agent again instead.
+
+### Roll back
+
+```
+docker compose stop server
+docker compose run --rm server rollback
+docker compose run --rm server rollback latest
+docker compose start server
+```
+
+Without a name, `rollback` lists the copies. The current database is copied first, so a rollback can be undone. Everyone has to sign in again. API keys revoked in the meantime stay revoked, but users you deleted and old passwords come back.
+
+To go back to an older version of the server, roll back to the copy made before the upgrade. An older version refuses to start with a newer database.
 
 ## Develop
 

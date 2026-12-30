@@ -20,6 +20,7 @@ var keys = server.Get<ApiKeyService>();
 var admin = await keys.CreateAsync(server.AdminId, "admin", null, null, Scopes.All);
 var user = await server.CreateUserAsync(new GrantInput(agentId, ["other"], false));
 var restricted = await keys.CreateAsync(user, "restricted", null, null, [Scopes.Infer]);
+await server.Get<BackupService>().BackUpNowAsync(server.AdminId);
 server.Http.Dispose();
 await server.App.StopAsync();
 await server.App.DisposeAsync();

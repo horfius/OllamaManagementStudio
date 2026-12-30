@@ -17,6 +17,9 @@ public class ServerOptions
     /// </summary>
     public string? CertificateDirectory { get; set; }
 
+    /// <summary>Holds copies of the database. Defaults to a folder beside it.</summary>
+    public string? BackupDirectory { get; set; }
+
     public static ServerOptions Read(IConfiguration configuration) => configuration.GetSection("Server").Get<ServerOptions>() ?? new ServerOptions();
 
     public string DataPath => Path.GetFullPath(DataDirectory ?? (OperatingSystem.IsWindows()
@@ -24,6 +27,8 @@ public class ServerOptions
         : "/var/lib/oms-server"));
 
     public string DatabasePath => Path.Combine(DataPath, "studio.db");
+
+    public string BackupPath => Path.GetFullPath(BackupDirectory ?? Path.Combine(DataPath, "backups"));
 
     public string SecretsPath => Path.GetFullPath(SecretsDirectory ?? Path.Combine(DataPath, "secrets"));
 }
