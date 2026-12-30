@@ -15,7 +15,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-cleanup; mkdir -p "$work"
+cleanup; mkdir -p "$work"; chmod 755 "$work" # the containers read it as other users
 
 check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: expected '$2', got '$3'"; failed=1; fi; }
 until_ok() { # description, seconds, command...

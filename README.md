@@ -194,4 +194,25 @@ To go back to an older version of the server, roll back to the copy made before 
 
 `dotnet test OllamaManagementStudio.slnx`. `tests/DockerStack/run.sh` tests both images together, with a throwaway CA. `dotnet run --project ManagementServer` uses the Development profile, which keeps its data in `ManagementServer/.data/` (ignored by git) rather than in the location above.
 
-Package versions are in `Directory.Packages.props`. The server, the agent and the client library share one version, taken from the latest git tag: tag a commit `v1.2.3` and builds of it are version 1.2.3. Docker builds don't see the git history, so pass it: `docker build --build-arg VERSION=1.2.3 ...`.
+Package versions are in `Directory.Packages.props`.
+
+## Release
+
+GitHub Actions builds and tests every push to `main` and every pull request, on Linux and Windows, and runs both images together. To release, tag the commit:
+
+```
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+If the tests pass, that publishes:
+
+- both images for amd64 and arm64, as `ghcr.io/<owner>/<repository>/server` and `/agent`, tagged `1.2.3` and `latest`
+- a GitHub release with the server and agent programs for Windows and Linux, the NuGet package and checksums
+- the NuGet package on nuget.org, once you have set that up (below)
+
+A tag with a suffix, such as `v1.3.0-beta.1`, makes a pre-release and leaves `latest` alone. Everything has the same version, and it comes from the tag. After a tag, local builds are called `1.2.4-dev.0.N`. Docker builds don't see the git history, so pass the version yourself: `docker build --build-arg VERSION=1.2.3 ...`.
+
+To use the published images with Compose, pull them and name them in `.env`, for example `OMS_AGENT_IMAGE=ghcr.io/<owner>/<repository>/agent:1.2.3`. Then leave out `--build`. New packages on ghcr.io are private until you change that in the package's settings on GitHub.
+
+For nuget.org, no key is stored on GitHub. On nuget.org, add a trusted publishing policy for this repository with the workflow `release.yml` and the environment `nuget`. Then set the repository variable `NUGET_USER` on GitHub to your nuget.org user name.
