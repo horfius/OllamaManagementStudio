@@ -31,7 +31,11 @@ public class Greeter(IStudioClient studio)
 ## Without dependency injection
 
 ```csharp
-var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) }; // loading a model can take minutes
+// Without redirects, an agent cannot pass your requests on to another machine
+var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false })
+{
+    Timeout = TimeSpan.FromMinutes(30), // loading a model can take minutes
+};
 var studio = new StudioClient(http, new StudioClientOptions
 {
     ServerUrl = new Uri("https://studio.lan:7443"),
@@ -80,4 +84,4 @@ builder.Services.AddOllamaManagementStudio(options => { /* ... */ })
     });
 ```
 
-Without dependency injection, pass the same handler to `new HttpClient(handler)`.
+Without dependency injection, pass the same handler to `new HttpClient(handler)` and set `AllowAutoRedirect = false` on it. With dependency injection the library sets that itself.

@@ -29,6 +29,10 @@ public partial class ApiKeyExchanger(ServerConnection server, AgentStore store, 
     private readonly ConcurrentDictionary<string, Lazy<Task<ExchangeResult>>> _pending = new();
     private readonly RejectionLimiter _limiter = new();
 
+    // Hashes of keys that worked before. Kept over a restart, or someone else's wrong keys could then block them.
+    private const int MaxKnown = 1000;
+    private readonly HashSet<string> _known = LoadKnown(store);
+
     [GeneratedRegex(@"\Aoms_[0-9a-f]{32}_[A-Za-z0-9_\-]{43}\z")]
     private static partial Regex WellFormedKey();
 
@@ -43,7 +47,7 @@ public partial class ApiKeyExchanger(ServerConnection server, AgentStore store, 
 
         // Parallel requests with the same key share one exchange
         var exchange = _pending.GetOrAdd(hash, h => new Lazy<Task<ExchangeResult>>(() =>
-            RequestAndCacheAsync(h, apiKey, known?.Outcome == ExchangeOutcome.Accepted ? null : client ?? IPAddress.None)));
+            RequestAndCacheAsync(h, apiKey, IsKnown(h) ? null : client ?? IPAddress.None)));
         return await exchange.Value;
     }
 
@@ -61,6 +65,7 @@ public partial class ApiKeyExchanger(ServerConnection server, AgentStore store, 
             {
                 if (_cache.Count >= MaxCached) Trim();
                 _cache[hash] = result;
+                Remember(hash, result.Outcome == ExchangeOutcome.Accepted);
             }
             return result;
         }
@@ -90,6 +95,27 @@ public partial class ApiKeyExchanger(ServerConnection server, AgentStore store, 
         {
             logger.LogWarning("Could not exchange an API key: {Reason}", e.InnerException?.Message ?? e.Message);
             return new ExchangeResult(ExchangeOutcome.Unavailable);
+        }
+    }
+
+    private static HashSet<string> LoadKnown(AgentStore store)
+    {
+        try { return store.Read(AgentStore.KnownKeysFile) is { } json ? JsonSerializer.Deserialize<HashSet<string>>(json) ?? [] : []; }
+        catch (Exception e) when (e is JsonException or IOException) { return []; }
+    }
+
+    private bool IsKnown(string hash)
+    {
+        lock (_known) return _known.Contains(hash);
+    }
+
+    private void Remember(string hash, bool accepted)
+    {
+        lock (_known)
+        {
+            if (accepted ? _known.Count >= MaxKnown || !_known.Add(hash) : !_known.Remove(hash)) return;
+            try { store.Write(AgentStore.KnownKeysFile, JsonSerializer.Serialize(_known)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { logger.LogWarning("Could not save the list of known keys: {Reason}", e.Message); }
         }
     }
 

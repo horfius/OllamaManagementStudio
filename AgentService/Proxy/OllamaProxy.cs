@@ -10,7 +10,7 @@ using Yarp.ReverseProxy.Forwarder;
 namespace AgentService.Proxy;
 
 /// <summary>Forwards permitted requests to the local Ollama. Each route is listed; anything else is 404.</summary>
-public sealed partial class OllamaProxy(Uri destination, IHttpForwarder forwarder, OllamaModelService ollama, OllamaLifecycleManagementService lifecycle, ILogger<OllamaProxy> logger) : IDisposable
+public sealed partial class OllamaProxy(Uri destination, IHttpForwarder forwarder, OllamaModelService ollama, OllamaLifecycleManagementService lifecycle, BodyBudget memory, ILogger<OllamaProxy> logger) : IDisposable
 {
     public const string RateLimitPolicy = "per-key";
 
@@ -37,15 +37,14 @@ public sealed partial class OllamaProxy(Uri destination, IHttpForwarder forwarde
 
     public void Map(IEndpointRouteBuilder app)
     {
-        foreach (var path in (string[])["/api/generate", "/api/chat", "/api/embed", "/api/embeddings"])
-            Add(HttpMethods.Post, path, Scopes.Infer, c => ForwardJsonAsync(c, path, keepsLoaded: lifecycle.IsKeptLoaded));
-
-        // The /v1 routes have no keep_alive. The lifecycle service puts the expiry right after them.
-        string[] others =
+        // Some of the /v1 routes ignore keep_alive. The lifecycle service puts the expiry right after those.
+        string[] inference =
         [
-            "/api/show", "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages",
+            "/api/generate", "/api/chat", "/api/embed", "/api/embeddings",
+            "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/responses", "/v1/messages",
         ];
-        foreach (var path in others) Add(HttpMethods.Post, path, Scopes.Infer, c => ForwardJsonAsync(c, path));
+        foreach (var path in inference) Add(HttpMethods.Post, path, Scopes.Infer, c => ForwardJsonAsync(c, path, new(KeepsLoaded: lifecycle.IsKeptLoaded)));
+        Add(HttpMethods.Post, "/api/show", Scopes.Infer, c => ForwardJsonAsync(c, "/api/show", new()));
 
         Add(HttpMethods.Get, "/api/version", Scopes.Infer, c => ForwardAsync(c, "/api/version"));
         Add(HttpMethods.Get, "/api/tags", Scopes.Infer, c => ListAsync(c, "/api/tags", "models"));
@@ -54,13 +53,13 @@ public sealed partial class OllamaProxy(Uri destination, IHttpForwarder forwarde
         Add(HttpMethods.Get, "/v1/models/{model}", Scopes.Infer, c =>
             ForwardAsync(c, "/v1/models/" + Uri.EscapeDataString(ModelRequest.Authorize((string?)c.GetRouteValue("model"), Grant(c)))));
 
-        Add(HttpMethods.Post, "/api/pull", Scopes.Models, c => ForwardJsonAsync(c, "/api/pull"));
+        Add(HttpMethods.Post, "/api/pull", Scopes.Models, c => ForwardJsonAsync(c, "/api/pull", new()));
         Add(HttpMethods.Delete, "/api/delete", Scopes.Models, DeleteModelAsync);
 
         // These can give a model any name or content, which would defeat a restriction to certain models
-        Add(HttpMethods.Post, "/api/create", Scopes.Models, c => ForwardJsonAsync(c, "/api/create", allModels: true));
-        Add(HttpMethods.Post, "/api/push", Scopes.Models, c => ForwardJsonAsync(c, "/api/push", allModels: true));
-        Add(HttpMethods.Post, "/api/copy", Scopes.Models, c => ForwardJsonAsync(c, "/api/copy", allModels: true, requireModel: false));
+        Add(HttpMethods.Post, "/api/create", Scopes.Models, c => ForwardJsonAsync(c, "/api/create", new(CreatesModels: true)));
+        Add(HttpMethods.Post, "/api/push", Scopes.Models, c => ForwardJsonAsync(c, "/api/push", new(CreatesModels: true)));
+        Add(HttpMethods.Post, "/api/copy", Scopes.Models, c => ForwardJsonAsync(c, "/api/copy", new(RequireModel: false, CreatesModels: true)));
         Add(HttpMethods.Head, "/api/blobs/{digest}", Scopes.Models, ForwardBlobAsync);
         Add(HttpMethods.Post, "/api/blobs/{digest}", Scopes.Models, ForwardBlobAsync);
 
@@ -76,16 +75,18 @@ public sealed partial class OllamaProxy(Uri destination, IHttpForwarder forwarde
             throw new RequestRejectedException(StatusCodes.Status403Forbidden, "This needs access to all models.");
     }
 
-    private async Task ForwardJsonAsync(HttpContext context, string path, bool allModels = false, bool requireModel = true, Func<string, bool>? keepsLoaded = null)
+    private async Task ForwardJsonAsync(HttpContext context, string path, ModelRequest.Rules rules)
     {
-        if (allModels) RequireAllModels(context);
-        var (body, _) = await ModelRequest.ReadAsync(context.Request, Grant(context), requireModel, createsModels: allModels, keepsLoaded);
+        if (rules.CreatesModels) RequireAllModels(context);
+        using var reservation = memory.Reserve(Grant(context).CallerId); // until Ollama has answered, because the body is kept that long
+        var (body, _) = await ModelRequest.ReadAsync(context.Request, Grant(context), rules, reservation);
         await ForwardBodyAsync(context, path, body);
     }
 
     private async Task DeleteModelAsync(HttpContext context)
     {
-        var (body, model) = await ModelRequest.ReadAsync(context.Request, Grant(context), requireModel: true, createsModels: false);
+        using var reservation = memory.Reserve(Grant(context).CallerId);
+        var (body, model) = await ModelRequest.ReadAsync(context.Request, Grant(context), new(), reservation);
         try { await lifecycle.PrepareDeleteAsync(model!, context.RequestAborted); }
         catch (OllamaException e) { throw new RequestRejectedException(StatusCodes.Status503ServiceUnavailable, e.Message); }
         await ForwardBodyAsync(context, "/api/delete", body);

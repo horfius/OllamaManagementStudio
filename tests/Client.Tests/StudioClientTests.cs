@@ -124,6 +124,23 @@ public class StudioClientTests
         Assert.Equal(1, _network.TokensIssued);
     }
 
+    [Fact]
+    public async Task Redirects_are_never_followed()
+    {
+        var services = new ServiceCollection();
+        var sockets = new SocketsHttpHandler();
+        services.AddOllamaManagementStudio(o => (o.ServerUrl, o.ApiKey) = (Options.ServerUrl, ApiKey)).ConfigurePrimaryHttpMessageHandler(() => sockets);
+        using var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<IHttpClientFactory>().CreateClient(StudioClient.HttpClientName);
+        Assert.False(sockets.AllowAutoRedirect);
+
+        // An application's own client may follow them; then the answer is refused
+        var studio = Create();
+        using var gpu = studio.CreateAgentClient((await studio.FindAgentAsync("gpu"))!);
+        _network.RedirectedTo = new Uri("https://internal.lan/admin");
+        Assert.Contains("redirected", (await Assert.ThrowsAsync<HttpRequestException>(() => gpu.GetAsync("api/tags"))).Message);
+    }
+
     private sealed record Seen(string Host, string? Authorization, string Body);
 
     /// <summary>The management server and its agents.</summary>
@@ -132,6 +149,8 @@ public class StudioClientTests
         private int _tokens;
         private readonly List<Seen> _requests = [];
         public int TokensIssued => _tokens;
+        /// <summary>Answers for an agent as if a redirect had been followed.</summary>
+        public Uri? RedirectedTo { get; set; }
         public int TokenSeconds { get; set; } = 900;
         public HashSet<string> Refused { get; } = [];
         public Func<HttpResponseMessage>? Override { get; set; }
@@ -146,7 +165,8 @@ public class StudioClientTests
             await Task.Delay(20, ct);
             if (Override is { } custom) return custom();
             if (request.RequestUri.Host != "studio.lan")
-                return new(Refused.Contains(request.Headers.Authorization!.Parameter!) ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
+                return new(Refused.Contains(request.Headers.Authorization!.Parameter!) ? HttpStatusCode.Unauthorized : HttpStatusCode.OK)
+                    { RequestMessage = new(request.Method, RedirectedTo ?? request.RequestUri) };
             if (authorization != "Bearer " + ApiKey) return Json(new { error = "The API key is not valid." }, HttpStatusCode.Unauthorized);
             if (request.RequestUri.AbsolutePath == "/api/v1/token")
             {

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Options;
 using OllamaManagementStudio.Client;
 
@@ -16,6 +17,12 @@ public static class StudioClientServiceCollectionExtensions
         services.Configure(configure);
         services.TryAddSingleton<IStudioClient>(provider => new StudioClient(
             provider.GetRequiredService<IHttpClientFactory>(), provider.GetRequiredService<IOptions<StudioClientOptions>>().Value));
+        // After every other configuration, so that it also applies to a handler the application supplies
+        services.PostConfigure<HttpClientFactoryOptions>(StudioClient.HttpClientName, o => o.HttpMessageHandlerBuilderActions.Add(b =>
+        {
+            if (b.PrimaryHandler is SocketsHttpHandler sockets) sockets.AllowAutoRedirect = false;
+            else if (b.PrimaryHandler is HttpClientHandler client) client.AllowAutoRedirect = false;
+        }));
         return services.AddHttpClient(StudioClient.HttpClientName);
     }
 }

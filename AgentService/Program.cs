@@ -18,8 +18,6 @@ namespace AgentService
 {
     public class Program
     {
-        private const long MaxRequestBodySize = 100 * 1024 * 1024;
-
         public static async Task<int> Main(string[] args)
         {
             try
@@ -192,6 +190,7 @@ namespace AgentService
                 authorization.AddPolicy(scope, p => p.RequireAuthenticatedUser().RequireClaim(TokenConstants.ScopeClaim, scope));
 
             services.AddHttpForwarder();
+            services.AddSingleton<BodyBudget>();
             services.AddSingleton(s => ActivatorUtilities.CreateInstance<OllamaProxy>(s, ollamaAddress));
             services.AddPerKeyConcurrencyLimit(options.MaxConcurrentRequestsPerKey);
 
@@ -208,7 +207,7 @@ namespace AgentService
             {
                 kestrel.Configure(new ConfigurationBuilder().Build());
                 kestrel.AddServerHeader = false;
-                kestrel.Limits.MaxRequestBodySize = MaxRequestBodySize;
+                kestrel.Limits.MaxRequestBodySize = BodyBudget.MaxBody;
 
                 var holder = kestrel.ApplicationServices.GetRequiredService<CertificateHolder>();
                 var tls = new TlsHandshakeCallbackOptions

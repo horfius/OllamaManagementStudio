@@ -116,6 +116,16 @@ public class OllamaTests
             Assert.EndsWith("\"keep_alive\":-1}", forwarded);
             Assert.DoesNotContain("Keep_Alive", forwarded);
         }
+        using (await agent.SendAsync(HttpMethod.Post, "/v1/chat/completions", token, """{"keep_alive":0,"model":"allowed"}"""))
+            Assert.Equal("""{"model":"allowed:latest","keep_alive":-1}""", agent.Ollama.Forwarded.Last().Body);
+
+        // Where the running model is placed is for those who control it
+        const string placed = """{"model":"allowed","options":{"num_gpu":0,"temperature":0.5,"NUM_THREAD":1},"stream":false}""";
+        using (await agent.SendAsync(HttpMethod.Post, "/api/generate", token, placed))
+            Assert.Equal("""{"model":"allowed:latest","options":{"temperature":0.5},"stream":false,"keep_alive":-1}""", agent.Ollama.Forwarded.Last().Body);
+        using (await agent.SendAsync(HttpMethod.Post, "/api/generate", agent.Server.CreateToken($"{Scopes.Infer} {Scopes.Control}", ["*"]), placed))
+            Assert.Contains("num_gpu", agent.Ollama.Forwarded.Last().Body);
+
         using var other = await agent.SendAsync(HttpMethod.Post, "/api/generate", token, """{"model":"secret","keep_alive":0}""");
         Assert.Equal("""{"model":"secret:latest","keep_alive":0}""", agent.Ollama.Forwarded.Last().Body);
     });

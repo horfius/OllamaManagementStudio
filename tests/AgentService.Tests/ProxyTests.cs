@@ -145,6 +145,53 @@ public class ProxyTests(AgentFixture agent) : IClassFixture<AgentFixture>
     }
 
     [Fact]
+    public async Task Registry_overrides_are_dropped()
+    {
+        foreach (var path in (string[])["/api/pull", "/api/push"])
+        {
+            using var response = await agent.SendAsync(HttpMethod.Post, path, Token(Scopes.Models, "*"), """{"model":"allowed","Insecure":true,"username":"a","password":"b","stream":false}""");
+            Assert.Equal("""{"model":"allowed:latest","stream":false}""", agent.Ollama.Forwarded.Last(r => r.Target == path).Body);
+        }
+    }
+
+    [Fact]
+    public async Task Many_properties_are_refused()
+    {
+        var body = "{\"model\":\"allowed\"," + string.Join(',', Enumerable.Range(0, 1000).Select(i => $"\"p{i}\":0")) + "}";
+        await agent.AssertRefusedAsync(HttpStatusCode.BadRequest, HttpMethod.Post, "/api/chat", Token(), body);
+    }
+
+    [Fact]
+    public void Memory_is_shared_between_callers_and_given_back()
+    {
+        var budget = new Proxy.BodyBudget();
+        var caller = Guid.NewGuid();
+        var held = budget.Reserve(caller);
+        held.Add(Proxy.BodyBudget.PerCaller);
+        Assert.Throws<Proxy.RequestRejectedException>(() => budget.Reserve(caller).Add(1));
+        var others = Enumerable.Range(0, Proxy.BodyBudget.Total / Proxy.BodyBudget.PerCaller - 1).Select(_ => budget.Reserve(Guid.NewGuid())).ToList();
+        others.ForEach(o => o.Add(Proxy.BodyBudget.PerCaller));
+        Assert.Throws<Proxy.RequestRejectedException>(() => budget.Reserve(Guid.NewGuid()).Add(1));
+        held.Dispose();
+        held.Dispose();
+        budget.Reserve(caller).Add(Proxy.BodyBudget.PerCaller);
+    }
+
+    [Fact]
+    public async Task A_large_body_needs_little_more_memory_than_its_size()
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var json = System.Text.Encoding.UTF8.GetBytes("{\"model\":\"allowed\",\"prompt\":[" + string.Join(',', Enumerable.Repeat("0", 4_000_000)) + "]}");
+        context.Request.Body = new MemoryStream(json);
+        using var memory = new Proxy.BodyBudget().Reserve(Guid.NewGuid());
+        var grant = new Security.AccessGrant(null, Guid.NewGuid(), [Scopes.Infer], ["allowed:latest"], 0);
+        var before = GC.GetTotalAllocatedBytes(true);
+        await Proxy.ModelRequest.ReadAsync(context.Request, grant, new(), memory);
+        var allocated = GC.GetTotalAllocatedBytes(true) - before;
+        Assert.True(allocated < 8L * json.Length, $"{allocated / (double)json.Length:0.0} times the body"); // was 18
+    }
+
+    [Fact]
     public async Task Creating_models_needs_access_to_all_models()
     {
         const string copyBody = """{"source":"allowed","destination":"other"}""";
@@ -219,6 +266,6 @@ public class ProxyTests(AgentFixture agent) : IClassFixture<AgentFixture>
         agent.AssertRefusedAsync(HttpStatusCode.RequestEntityTooLarge, HttpMethod.Post, "/api/chat", Token(), configure: r =>
         {
             r.Headers.ExpectContinue = true; // lets the agent answer before the body is sent
-            r.Content = new ByteArrayContent(new byte[100 * 1024 * 1024 + 1]);
+            r.Content = new ByteArrayContent(new byte[Proxy.BodyBudget.MaxBody + 1]);
         });
 }

@@ -10,7 +10,7 @@ internal sealed class AgentHandler(StudioClient studio, StudioAgent agent, Func<
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         // An absolute address in a request must not carry the token to another host
-        if (request.RequestUri is not { } address || Uri.Compare(address, agent.Url, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) != 0)
+        if (!IsAgent(request.RequestUri))
             throw new InvalidOperationException($"This client only sends requests to {agent.Url}.");
 
         var token = await studio.GetTokenAsync(agent.Id, null, cancellationToken).ConfigureAwait(false);
@@ -39,9 +39,18 @@ internal sealed class AgentHandler(StudioClient studio, StudioAgent agent, Func<
 
         // Headers only: the body has to arrive piece by piece for streamed answers
         var response = await http().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        // The caller's HTTP client may follow redirects, and an agent must not choose which machine answers
+        if (!IsAgent(response.RequestMessage?.RequestUri ?? request.RequestUri))
+        {
+            response.Dispose();
+            throw new HttpRequestException($"The agent {agent.Name} redirected the request to another address. Set AllowAutoRedirect to false on your HTTP handler, so that such requests are never sent.");
+        }
         response.RequestMessage = original;
         return response;
     }
+
+    private bool IsAgent(Uri? address) =>
+        address is not null && Uri.Compare(address, agent.Url, UriComponents.SchemeAndServer, UriFormat.Unescaped, StringComparison.OrdinalIgnoreCase) == 0;
 
     // A stream can be read only once
     private static bool CanRepeat(HttpContent? content) => content is null or ByteArrayContent or ReadOnlyMemoryContent or JsonContent;

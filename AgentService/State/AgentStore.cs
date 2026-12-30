@@ -34,6 +34,7 @@ public sealed class AgentStore
     public const string SigningKeysFile = "jwks.json";
     public const string RevocationsFile = "revocations.json";
     public const string CertificateFile = "tls.pem";
+    public const string KnownKeysFile = "known-keys.json";
     public const string PendingCertificateFile = "tls.pending.json";
     private const string StateFile = "agent.json";
     private readonly Lock _lock = new();

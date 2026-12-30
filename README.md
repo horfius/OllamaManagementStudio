@@ -71,6 +71,8 @@ The agent gets its TLS certificate through the management server and never conta
 
 **Start** on a model selects it, loads it and keeps it loaded, also after a restart. Starting another model replaces it, and **Stop** unloads it. Ollama still loads other permitted models on demand when an application asks for them.
 
+For the started model, the agent ignores `keep_alive`. It also ignores options that decide where the model runs, such as `num_gpu` and `num_thread`, unless the key has the `control` permission. Requests can be up to 32 MB.
+
 The agent checks Ollama every 10 seconds. If it is down, the agent starts it again, and the management server shows the reason it failed. `Ollama__HostMode` tells the agent how Ollama is run:
 
 | Mode | How the agent starts Ollama |

@@ -89,8 +89,26 @@ public class ServerLinkTests
     public Task An_unreachable_server_does_not_count_against_the_client() => RunAsync(async agent =>
     {
         await agent.Server.StopAsync();
-        for (var i = 0; i < RejectionLimiter.PerMinute + 2; i++)
-            await agent.AssertRefusedAsync(HttpStatusCode.ServiceUnavailable, HttpMethod.Post, "/api/chat", FakeServer.WrongKey(), Chat);
+        // In two groups, because each attempt takes seconds on Windows. Together they exceed the limit.
+        for (var group = 0; group < 2; group++)
+            await Task.WhenAll(Enumerable.Range(0, RejectionLimiter.PerMinute * 2 / 3).Select(_ =>
+                agent.AssertRefusedAsync(HttpStatusCode.ServiceUnavailable, HttpMethod.Post, "/api/chat", FakeServer.WrongKey(), Chat)));
+    });
+
+    [Fact]
+    public Task Keys_that_worked_before_a_restart_are_not_blocked_by_wrong_ones() => RunAsync(async agent =>
+    {
+        ApiKeyExchanger Restarted() => new(agent.App.Services.GetRequiredService<AgentService.Server.ServerConnection>(),
+            agent.App.Services.GetRequiredService<AgentService.State.AgentStore>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ApiKeyExchanger>.Instance);
+        async Task<ExchangeOutcome> AfterAttackAsync()
+        {
+            var exchanger = Restarted();
+            for (var i = 0; i < RejectionLimiter.PerMinute; i++) await exchanger.ExchangeAsync(FakeServer.WrongKey(), IPAddress.Loopback);
+            return (await exchanger.ExchangeAsync(FakeServer.ApiKey, IPAddress.Loopback)).Outcome;
+        }
+        Assert.Equal(ExchangeOutcome.Limited, await AfterAttackAsync());
+        Assert.Equal(ExchangeOutcome.Accepted, (await Restarted().ExchangeAsync(FakeServer.ApiKey, IPAddress.Loopback)).Outcome);
+        Assert.Equal(ExchangeOutcome.Accepted, await AfterAttackAsync());
     });
 
     [Fact]
