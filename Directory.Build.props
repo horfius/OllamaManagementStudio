@@ -7,4 +7,11 @@
     <!-- Vulnerability advisories should be visible without breaking offline builds -->
     <WarningsNotAsErrors>NU1900;NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- Versions come from git tags such as v1.2.3. After a tag, builds are called 1.2.4-dev.0.N until the next one. -->
+    <MinVerTagPrefix>v</MinVerTagPrefix>
+    <MinVerDefaultPreReleaseIdentifiers>dev.0</MinVerDefaultPreReleaseIdentifiers>
+    <MinVerMinimumMajorMinor>0.2</MinVerMinimumMajorMinor>
+    <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+  </PropertyGroup>
 </Project>

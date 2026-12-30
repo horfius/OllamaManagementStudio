@@ -7,9 +7,9 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.*" />
-    <PackageReference Include="xunit.assert" Version="2.*" />
-    <PackageReference Include="xunit.core" Version="2.*" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="xunit.assert" />
+    <PackageReference Include="xunit.core" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

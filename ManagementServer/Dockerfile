@@ -4,13 +4,14 @@
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 ARG TARGETARCH
 WORKDIR /src
-COPY Directory.Build.props ./
+COPY Directory.Build.props Directory.Packages.props ./
 COPY Shared/Shared.csproj Shared/
 COPY ManagementServer/ManagementServer.csproj ManagementServer/
 RUN dotnet restore ManagementServer -a $TARGETARCH
 COPY Shared/ Shared/
 COPY ManagementServer/ ManagementServer/
-RUN dotnet publish ManagementServer -c Release -a $TARGETARCH --no-restore --no-self-contained -o /out/app \
+ARG VERSION=0.0.0-dev
+RUN dotnet publish ManagementServer -c Release -p:Version=$VERSION -a $TARGETARCH --no-restore --no-self-contained -o /out/app \
  && mkdir -m 700 /out/data && mkdir -m 755 /out/certs
 
 # Ubuntu 24.04 LTS reduced to what .NET needs: no shell, no package manager, runs as user 1654.

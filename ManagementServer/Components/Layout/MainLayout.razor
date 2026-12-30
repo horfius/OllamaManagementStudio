@@ -1,3 +1,4 @@
+@using System.Reflection
 @inherits LayoutComponentBase
 
 <a class="skip" href="#main">Skip to content</a>
@@ -18,6 +19,11 @@
                 <button class="link">Sign out</button>
             </form>
         </AuthorizeView>
+        <span class="version">@Version</span>
     </nav>
     <main id="main" tabindex="-1">@Body</main>
 </div>
+@code {
+    private static readonly string Version = "Version " +
+        (typeof(MainLayout).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "unknown");
+}

@@ -7,14 +7,15 @@ ARG OLLAMA_TAG=0.40.26
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 ARG TARGETARCH
 WORKDIR /src
-COPY Directory.Build.props ./
+COPY Directory.Build.props Directory.Packages.props ./
 COPY Shared/Shared.csproj Shared/
 COPY AgentService/AgentService.csproj AgentService/
 RUN dotnet restore AgentService -a $TARGETARCH
 COPY Shared/ Shared/
 COPY AgentService/ AgentService/
 # Self-contained, because the Ollama image has no .NET runtime
-RUN dotnet publish AgentService -c Release -a $TARGETARCH --self-contained -o /out/app \
+ARG VERSION=0.0.0-dev
+RUN dotnet publish AgentService -c Release -p:Version=$VERSION -a $TARGETARCH --self-contained -o /out/app \
  && mkdir -m 700 /out/data
 
 FROM ollama/ollama:${OLLAMA_TAG}

@@ -105,7 +105,7 @@ The [client library](Client/README.md) finds agents and handles tokens, with or 
 To publish it as a NuGet package, set the environment variable `NUGET_API_KEY` if the feed needs a key, then run:
 
 ```
-dotnet build Client -t:PublishPackage -c Release -p:Version=0.1.0 -p:PackageSource=https://api.nuget.org/v3/index.json
+dotnet build Client -t:PublishPackage -c Release -p:PackageSource=https://api.nuget.org/v3/index.json
 ```
 
 `PackageSource` can also be a folder. `dotnet pack Client -c Release` only creates the package, in `publish/packages`.
@@ -118,3 +118,5 @@ On Windows, `secrets` is also tied to the Windows account that runs the server, 
 ## Develop
 
 `dotnet test OllamaManagementStudio.slnx`. `tests/DockerStack/run.sh` tests both images together, with a throwaway CA. `dotnet run --project ManagementServer` uses the Development profile, which keeps its data in `ManagementServer/.data/` (ignored by git) rather than in the location above.
+
+Package versions are in `Directory.Packages.props`. The server, the agent and the client library share one version, taken from the latest git tag: tag a commit `v1.2.3` and builds of it are version 1.2.3. Docker builds don't see the git history, so pass it: `docker build --build-arg VERSION=1.2.3 ...`.
