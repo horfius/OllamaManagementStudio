@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -68,6 +69,16 @@ public class ServerFixture : IAsyncLifetime
         var id = (await db.Users.SingleAsync(u => u.UserName == name)).Id;
         await Get<UserService>().UpdateAsync(AdminId, id, false, false, grants, null);
         return id;
+    }
+
+    /// <summary>Signs in without a password.</summary>
+    public ClaimsPrincipal Session(Guid userId)
+    {
+        using var db = Db();
+        var session = new Session { UserId = userId };
+        db.Sessions.Add(session);
+        db.SaveChanges();
+        return UserService.CreatePrincipal(db.Users.Single(u => u.Id == userId), session.Id);
     }
 
     public async Task<TestAgent> JoinAsync(params string[] names)

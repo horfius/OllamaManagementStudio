@@ -42,7 +42,7 @@ public static class ApiEndpoints
                 : Results.Json(new { error = "The join token is invalid, expired or already used." }, statusCode: 401));
 
         agentSignIn.MapPost(ServerRoutes.AgentToken, async (AgentTokenRequest request, TokenService tokens) =>
-            await tokens.VerifyAssertionAsync(request.Assertion) is { } agent
+            request.Assertion is not null && await tokens.VerifyAssertionAsync(request.Assertion) is { } agent
                 ? Results.Json(new TokenResponse(tokens.CreateHubToken(agent), "Bearer", (int)TokenConstants.AccessTokenLifetime.TotalSeconds))
                 : Results.Json(new { error = "The agent could not be verified." }, statusCode: 401));
     }

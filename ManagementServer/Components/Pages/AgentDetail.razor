@@ -246,7 +246,7 @@
     private async Task RemoveAsync()
     {
         if (!await _confirm.AskAsync($"Remove {_view!.Agent.Name}?",
-            "The management server will stop managing this agent. Ollama and its models stay on the machine. To manage it again, you'll need to join it again.", "Remove agent")) return;
+            "The management server will stop managing this agent. Ollama and its models stay on the machine. To manage it again, you'll need to join it again. Its certificate stays valid until it expires; if the machine is no longer trusted, revoke it in your CA.", "Remove agent")) return;
         if (await RunAsync(() => Directory.RemoveAsync(ActorId, Id))) Navigation.NavigateTo("/agents");
     }
 

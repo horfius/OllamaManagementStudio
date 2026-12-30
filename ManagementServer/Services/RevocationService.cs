@@ -15,7 +15,7 @@ public class RevocationService(IDbContextFactory<AppDbContext> factory, IHubCont
         var entry = new RevocationEntry { KeyId = keyId, UserId = userId };
         db.Revocations.Add(entry);
         await db.SaveChangesAsync();
-        await hub.Clients.All.ApplyRevocations([ToContract(entry)]);
+        await hub.Clients.Group(AgentHub.Accepted).ApplyRevocations([ToContract(entry)]);
     }
 
     /// <summary>Everything an agent may have missed while offline. Older tokens have expired anyway.</summary>

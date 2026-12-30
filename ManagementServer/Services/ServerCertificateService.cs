@@ -75,7 +75,7 @@ public class ServerCertificateService(
         var collection = Parse(certificate, key, password);
         var next = Create(collection, temporary: false);
         // Connected agents must trust the new issuer before they next reconnect
-        await hub.Clients.All.UpdateTrustAnchor(next.Anchor.ExportCertificatePem());
+        await hub.Clients.Group(AgentHub.Accepted).UpdateTrustAnchor(next.Anchor.ExportCertificatePem());
         await StoreAsync(collection, isTemporary: false);
         _current = next;
 
@@ -94,7 +94,7 @@ public class ServerCertificateService(
                 return;
             }
             var next = Create(Parse(files.Certificate, files.Key, files.Password), temporary: false, fromDirectory: true);
-            await hub.Clients.All.UpdateTrustAnchor(next.Anchor.ExportCertificatePem());
+            await hub.Clients.Group(AgentHub.Accepted).UpdateTrustAnchor(next.Anchor.ExportCertificatePem());
             _current = next;
             _directoryHash = files.Hash;
             FolderError = null;

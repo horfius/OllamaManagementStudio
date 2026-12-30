@@ -20,14 +20,14 @@
 
     private async Task SubmitAsync()
     {
-        var principal = await Users.SignInAsync(Input!.UserName, Input.Password);
+        var principal = await Users.SignInAsync(Input!.UserName, Input.Password, Http.DeviceToken());
         Input.Password = null;
         if (principal is null)
         {
             _error = "Username or password is incorrect. After five failed attempts, an account is locked for 10 minutes.";
             return;
         }
-        await Http.SignInAsync(principal);
+        await Http.StartSessionAsync(principal);
         var local = ReturnUrl is ['/', ..] && ReturnUrl is not ['/', '/' or '\\', ..];
         Navigation.NavigateTo(local ? ReturnUrl! : "/agents");
     }

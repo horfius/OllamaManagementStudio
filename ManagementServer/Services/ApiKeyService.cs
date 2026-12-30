@@ -10,11 +10,22 @@ public record TokenResult(TokenResponse? Token, int Status, string? Error);
 
 public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore secrets, TokenService tokens, RevocationService revocations, AgentDirectory agents)
 {
+    private const int MaxKeys = 100;
+
     public async Task<List<ApiKey>> ListOwnAsync(Guid actorId)
     {
         await using var db = await factory.CreateDbContextAsync();
         await db.RequireUserAsync(actorId);
         return await db.ApiKeys.AsNoTracking().Include(k => k.Agent).Where(k => k.UserId == actorId && k.RevokedAt == null)
+            .OrderByDescending(k => k.CreatedAt).ToListAsync();
+    }
+
+    /// <summary>For administrators: a user's keys, so that they can be found and revoked.</summary>
+    public async Task<List<ApiKey>> ListForUserAsync(Guid actorId, Guid userId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await db.RequireAdminAsync(actorId);
+        return await db.ApiKeys.AsNoTracking().Include(k => k.Agent).Where(k => k.UserId == userId && k.RevokedAt == null)
             .OrderByDescending(k => k.CreatedAt).ToListAsync();
     }
 
@@ -29,6 +40,8 @@ public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore 
         await using var db = await factory.CreateDbContextAsync();
         var actor = await db.RequireUserAsync(actorId);
         if (agentId is { } id && !actor.IsAdmin && await db.Grants.FindAsync(actorId, id) is null) throw new AccessDeniedException();
+        if (await db.ApiKeys.CountAsync(k => k.UserId == actorId && k.RevokedAt == null) >= MaxKeys)
+            throw new UserErrorException($"You already have {MaxKeys} API keys. Revoke one you no longer use.");
 
         var keyId = Guid.NewGuid();
         var (key, hash) = ApiKeySecret.Create(keyId, secrets);

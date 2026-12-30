@@ -4,6 +4,7 @@
 @inherits ActorPage
 @inject UserService Service
 @inject AgentDirectory Directory
+@inject ApiKeyService Keys
 <PageTitle>Users – Ollama Management Studio</PageTitle>
 <div class="heading">
     <h1>Users</h1>
@@ -66,7 +67,24 @@
                 </div>
             }
         }
-        <label class="narrow">New password (optional)<input type="password" @bind="_password" minlength="12" autocomplete="new-password" /></label>
+        <label class="narrow">New password (optional)<input type="password" @bind="_password" @bind:event="oninput" minlength="12" autocomplete="new-password" /></label>
+        @if (_password != "" && _keys.Count > 0)
+        {
+            <label class="check"><input type="checkbox" @bind="_revokeKeys" /> Also revoke their API keys (recommended if someone else had access)</label>
+        }
+        @if (_keys.Count > 0)
+        {
+            <h3>API keys</h3>
+            <ul>
+            @foreach (var key in _keys)
+            {
+                <li>
+                    @key.Name (@(key.Agent?.Name ?? "all agents"), last used @Format.Ago(key.LastUsedAt).ToLowerInvariant())
+                    <button type="button" class="link danger-text" aria-label="@($"Revoke {key.Name}")" @onclick="() => RevokeKeyAsync(user, key)">Revoke</button>
+                </li>
+            }
+            </ul>
+        }
         <div class="actions">
             <button type="button" @onclick="() => _editing = null">Cancel</button>
             <button class="primary" disabled="@Busy">Save</button>
@@ -112,7 +130,8 @@
     private List<GrantRow> _grants = [];
     private User? _editing;
     private Confirm _confirm = null!;
-    private bool _adding, _isAdmin, _isDisabled;
+    private List<ApiKey> _keys = [];
+    private bool _adding, _isAdmin, _isDisabled, _revokeKeys;
     private string _name = "", _password = "";
 
     protected override async Task LoadAsync() => _users = await Service.ListAsync(ActorId);
@@ -130,7 +149,8 @@
     private Task EditAsync(User user) => RunAsync(async () =>
     {
         _adding = false;
-        (_isAdmin, _isDisabled, _password) = (user.IsAdmin, user.IsDisabled, "");
+        (_isAdmin, _isDisabled, _password, _revokeKeys) = (user.IsAdmin, user.IsDisabled, "", true);
+        _keys = await Keys.ListForUserAsync(ActorId, user.Id);
         _grants = [.. (await Directory.ListAsync(ActorId)).Select(a =>
         {
             var grant = user.Grants.SingleOrDefault(g => g.AgentId == a.Agent.Id);
@@ -151,7 +171,7 @@
         {
             var grants = _grants.Where(g => g.Level != "none").Select(g => new GrantInput(g.AgentId,
                 g.Models.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), g.Level == "manage")).ToList();
-            await Service.UpdateAsync(ActorId, user.Id, _isAdmin, _isDisabled, grants, _password);
+            await Service.UpdateAsync(ActorId, user.Id, _isAdmin, _isDisabled, grants, _password, _password != "" && _revokeKeys);
             await LoadAsync();
         }))
         {
@@ -159,6 +179,12 @@
             _editing = null;
         }
         _password = "";
+    }
+
+    private async Task RevokeKeyAsync(User user, ApiKey key)
+    {
+        if (!await _confirm.AskAsync($"Revoke “{key.Name}”?", $"Applications of {user.UserName} that use this key will stop working. This can't be undone.", "Revoke key")) return;
+        if (await RunAsync(async () => { await Keys.RevokeAsync(ActorId, key.Id); _keys = await Keys.ListForUserAsync(ActorId, user.Id); })) Notice = $"Revoked “{key.Name}”.";
     }
 
     private async Task DeleteAsync(User user)

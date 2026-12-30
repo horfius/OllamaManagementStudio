@@ -84,7 +84,13 @@ public static class ServerApp
         builder.Services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            static string Client(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "";
+            static string Client(HttpContext http)
+            {
+                if (http.Connection.RemoteIpAddress is not { } address) return "";
+                if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+                // An IPv6 user has a whole /64 to choose addresses from
+                return address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? Convert.ToHexString(address.GetAddressBytes(), 0, 8) : address.ToString();
+            }
             o.AddPolicy(ApiEndpoints.RateLimit, http => RateLimitPartition.GetFixedWindowLimiter(Client(http),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1) }));
             // Separate, so a flood of bad API keys through an agent cannot stop that agent from signing in
@@ -110,6 +116,7 @@ public static class ServerApp
         {
             kestrel.Configure(); // discards endpoints from configuration, which could be plain HTTP
             kestrel.AddServerHeader = false;
+            kestrel.Limits.MaxRequestBodySize = 64 * 1024; // only small forms and JSON; certificates are uploaded over the page's WebSocket
             kestrel.ListenAnyIP(options.Port, listen => listen.UseHttps(new TlsHandshakeCallbackOptions
             {
                 OnConnection = _ => ValueTask.FromResult(new System.Net.Security.SslServerAuthenticationOptions
@@ -161,8 +168,11 @@ public static class ServerApp
 
         app.MapStaticAssets();
         app.MapApi();
-        app.MapPost("/logout", async (HttpContext http) =>
+        app.MapPost("/logout", async (HttpContext http, Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery, UserService users) =>
         {
+            if (http.User.Identity?.IsAuthenticated != true) return Results.LocalRedirect("/login");
+            if (!await antiforgery.IsRequestValidAsync(http)) return Results.BadRequest();
+            await users.SignOutAsync(http.User);
             await Microsoft.AspNetCore.Authentication.AuthenticationHttpContextExtensions.SignOutAsync(http);
             return Results.LocalRedirect("/login");
         });

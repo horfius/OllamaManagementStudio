@@ -61,7 +61,7 @@ public class ServerTests(ServerFixture server)
         var response = await http.PostAsync("/login?ReturnUrl=//evil.example", new FormUrlEncodedContent(fields));
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.EndsWith("/agents", response.Headers.Location!.ToString());
-        Assert.Contains("__Host-oms", response.Headers.GetValues("Set-Cookie").Single(c => c.Contains("oms")));
+        Assert.Contains("__Host-oms", response.Headers.GetValues("Set-Cookie").First(c => c.Contains("oms")));
 
         var agent = await server.JoinAsync();
         foreach (var path in new[] { "/agents", "/users", "/certificates", "/account", "/audit", "/agents/join", $"/agents/{agent.Id}" })
@@ -158,10 +158,142 @@ public class ServerTests(ServerFixture server)
     {
         var id = await server.CreateUserAsync();
         await using var db = server.Db();
-        var principal = UserService.CreatePrincipal((await db.Users.FindAsync(id))!);
+        var principal = server.Session(id);
         Assert.NotNull(await Users.ValidateSessionAsync(principal));
         await Users.UpdateAsync(server.AdminId, id, false, true, [], null);
         Assert.Null(await Users.ValidateSessionAsync(principal));
+    }
+
+    [Fact]
+    public async Task Sign_out_ends_the_session_everywhere_and_needs_a_token()
+    {
+        using var http = server.CreateClient();
+        var form = await http.GetStringAsync("/login");
+        static Dictionary<string, string> Hidden(string html) => Regex.Matches(html, "<input type=\"hidden\" name=\"([^\"]+)\" value=\"([^\"]*)\"").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+        var fields = Hidden(form);
+        (fields["Input.UserName"], fields["Input.Password"]) = ("admin", ServerFixture.AdminPassword);
+        var signedIn = await http.PostAsync("/login", new FormUrlEncodedContent(fields));
+        var stolen = signedIn.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("__Host-oms=")).Split(';')[0];
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsync("/logout", null)).StatusCode);
+        var token = Hidden(await http.GetStringAsync("/agents"));
+        Assert.Equal(HttpStatusCode.Redirect, (await http.PostAsync("/logout", new FormUrlEncodedContent(token))).StatusCode);
+
+        using var handler = server.CreateHandler();
+        handler.UseCookies = false;
+        using var thief = new HttpClient(handler) { BaseAddress = new Uri(server.Url), DefaultRequestHeaders = { { "Cookie", stolen } } };
+        Assert.Equal(HttpStatusCode.Redirect, (await thief.GetAsync("/agents")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Sessions_have_a_maximum_age()
+    {
+        var principal = server.Session(server.AdminId);
+        Assert.NotNull(await Users.ValidateSessionAsync(principal));
+        await using var db = server.Db();
+        await db.Sessions.Where(s => s.Id == principal.SessionId()).ExecuteUpdateAsync(s => s.SetProperty(x => x.CreatedAt, DateTime.UtcNow.AddDays(-8)));
+        Assert.Null(await Users.ValidateSessionAsync(principal));
+    }
+
+    [Fact]
+    public async Task A_stranger_cannot_lock_out_a_known_browser()
+    {
+        var id = await server.CreateUserAsync();
+        await using var db = server.Db();
+        var name = (await db.Users.FindAsync(id))!.UserName;
+        var device = Users.CreateDeviceToken((await Users.SignInAsync(name, "initial password 1"))!);
+        for (var i = 0; i < 5; i++) await Users.SignInAsync(name, "wrong password!!");
+        Assert.Null(await Users.SignInAsync(name, "initial password 1"));
+        Assert.NotNull(await Users.SignInAsync(name, "initial password 1", device));
+        Assert.Null(await Users.SignInAsync(name, "initial password 1")); // still locked for everyone else
+        Assert.Null(await Users.SignInAsync(name, "initial password 1", "made up"));
+
+        for (var i = 0; i < 5; i++) await Users.SignInAsync(name, "wrong password!!", device);
+        Assert.Null(await Users.SignInAsync(name, "initial password 1", device)); // the cookie is no way around the limit
+    }
+
+    [Fact]
+    public async Task An_administrators_reset_always_wins()
+    {
+        for (var delay = 0; delay < 200; delay += 40)
+        {
+            var id = await server.CreateUserAsync();
+            var intruder = server.Session(id);
+            var change = Users.ChangeOwnPasswordAsync(intruder, "initial password 1", "the intruder's own");
+            await Task.Delay(delay);
+            await Users.UpdateAsync(server.AdminId, id, false, false, [], "set by the administrator");
+            try { intruder = await change; } catch (UserErrorException) { }
+            Assert.Null(await Users.ValidateSessionAsync(intruder));
+            await using var db = server.Db();
+            var user = (await db.Users.FindAsync(id))!;
+            Assert.True(user.MustChangePassword);
+            Assert.Null(await Users.SignInAsync(user.UserName, "the intruder's own"));
+            Assert.NotNull(await Users.SignInAsync(user.UserName, "set by the administrator"));
+        }
+    }
+
+    [Fact]
+    public async Task Guessing_the_current_password_ends_the_session()
+    {
+        var session = server.Session(await server.CreateUserAsync());
+        for (var i = 0; i < 5; i++) await Assert.ThrowsAsync<UserErrorException>(() => Users.ChangeOwnPasswordAsync(session, "wrong password!!", "a brand new password"));
+        Assert.Null(await Users.ValidateSessionAsync(session));
+        await Assert.ThrowsAsync<UserErrorException>(() => Users.ChangeOwnPasswordAsync(session, "initial password 1", "a brand new password"));
+    }
+
+    [Fact]
+    public async Task Two_admins_cannot_demote_each_other()
+    {
+        Guid[] ids = [await server.CreateUserAsync(), await server.CreateUserAsync()];
+        foreach (var id in ids) await Users.UpdateAsync(server.AdminId, id, true, false, [], null);
+        await using var db = server.Db();
+        await db.Users.Where(u => u.Id == server.AdminId).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsAdmin, false));
+        try
+        {
+            var results = await Task.WhenAll(new[] { (ids[0], ids[1]), (ids[1], ids[0]) }.Select(async pair =>
+            {
+                try { await Users.UpdateAsync(pair.Item1, pair.Item2, false, false, [], null); return true; }
+                catch (Exception e) when (e is UserErrorException or AccessDeniedException) { return false; }
+            }));
+            Assert.Single(results, true);
+        }
+        finally
+        {
+            await db.Users.Where(u => u.Id == server.AdminId).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsAdmin, true));
+            foreach (var id in ids) await Users.UpdateAsync(server.AdminId, id, false, false, [], null);
+        }
+    }
+
+    [Fact]
+    public async Task Password_reset_can_revoke_api_keys()
+    {
+        var agent = await server.JoinAsync();
+        var id = await server.CreateUserAsync(new GrantInput(agent.Id, ["*"], false));
+        var key = await Keys.CreateAsync(id, "left behind", null, null, [Scopes.Infer]);
+        Assert.Equal("left behind", (await Keys.ListForUserAsync(server.AdminId, id)).Single().Name);
+        await Assert.ThrowsAsync<AccessDeniedException>(() => Keys.ListForUserAsync(id, server.AdminId));
+        await Users.UpdateAsync(server.AdminId, id, false, false, [new GrantInput(agent.Id, ["*"], false)], "set by the administrator", revokeKeys: true);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await server.ExchangeAsync(key, agent.Name)).StatusCode);
+
+        key = await Keys.CreateAsync(id, "second", null, null, [Scopes.Infer]);
+        await Users.ChangeOwnPasswordAsync(server.Session(id), "set by the administrator", "a brand new password", revokeKeys: true);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await server.ExchangeAsync(key, agent.Name)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Malformed_agent_requests_are_refused_cleanly()
+    {
+        foreach (var path in new[] { ServerRoutes.AgentEnroll, ServerRoutes.AgentToken })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await server.Http.PostAsJsonAsync(path, new { })).StatusCode);
+        var large = new StringContent("{\"agent\":\"" + new string('a', 100_000) + "\"}", Encoding.UTF8, "application/json");
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await server.Http.PostAsync(ServerRoutes.Token, large)).StatusCode);
+
+        // Without a version the join must still be recorded
+        var (id, token) = await server.Get<AgentDirectory>().CreateAsync(server.AdminId, "no-version", "nv.lan", 1);
+        var agent = new TestAgent(server, id, "no-version");
+        Assert.Equal(HttpStatusCode.OK, (await server.Http.PostAsJsonAsync(ServerRoutes.AgentEnroll, new { token, publicKey = Convert.ToBase64String(agent.Key.ExportSubjectPublicKeyInfo()) })).StatusCode);
+        await using var db = server.Db();
+        Assert.True(await db.AuditEvents.AnyAsync(e => e.Actor == "no-version" && e.Action == "agent.join"));
     }
 
     // API keys and tokens
@@ -403,6 +535,7 @@ public class ServerTests(ServerFixture server)
         Assert.Equal(CommandState.Queued, (await Commands.RecentAsync(server.AdminId, agent.Id)).Single().State);
 
         await hub.InvokeAsync(nameof(IAgentHub.ReportCommand), new CommandUpdate(id, CommandState.Running, "pulling", 5, 10, null));
+        await intruderHub.InvokeAsync(nameof(IAgentHub.ReportCommand), new CommandUpdate(id, CommandState.Running, "forged", 9, 10, null));
         Assert.Equal(5, server.Get<AgentRegistry>().Progress[id].Completed);
 
         // A reconnect gets the unfinished command again

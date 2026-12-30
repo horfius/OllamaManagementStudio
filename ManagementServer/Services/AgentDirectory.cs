@@ -149,6 +149,7 @@ public class AgentDirectory(
     /// <summary>Consumes a join token. The conditional update means only one of several racing requests can win.</summary>
     public async Task<EnrollResponse?> EnrollAsync(EnrollRequest request)
     {
+        if (request.Token is null || request.PublicKey is null) return null;
         byte[] publicKey;
         try
         {
@@ -167,6 +168,8 @@ public class AgentDirectory(
         await using var db = await factory.CreateDbContextAsync();
         var agent = await db.Agents.AsNoTracking().SingleOrDefaultAsync(a => a.JoinTokenHash == hash && a.JoinTokenExpiresAt > now);
         if (agent is null) return null;
+        // Together with the audit entry, so that an identity never changes without a trace
+        await using var transaction = await db.Database.BeginTransactionAsync();
         var won = await db.Agents.Where(a => a.Id == agent.Id && a.JoinTokenHash == hash).ExecuteUpdateAsync(s => s
             .SetProperty(a => a.JoinTokenHash, (byte[]?)null)
             .SetProperty(a => a.JoinTokenExpiresAt, (DateTime?)null)
@@ -174,8 +177,9 @@ public class AgentDirectory(
             .SetProperty(a => a.JoinedAt, now));
         if (won != 1) return null;
 
-        db.Audit(agent.Name, "agent.join", request.Version.Length > 50 ? null : request.Version);
+        db.Audit(agent.Name, "agent.join", request.Version is { Length: <= 50 } version ? version : null);
         await db.SaveChangesAsync();
+        await transaction.CommitAsync();
         registry.Connection(agent.Id)?.Abort(); // a previous machine under this entry loses its place
         registry.Notify(agent.Id);
         return new EnrollResponse(agent.Id, agent.Name, tokens.Issuer, agent.CertificateNames);

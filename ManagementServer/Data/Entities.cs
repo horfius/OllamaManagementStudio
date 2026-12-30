@@ -25,6 +25,17 @@ public class User
     public List<AgentGrant> Grants { get; set; } = [];
 }
 
+/// <summary>One signed-in browser. Removing the row signs it out everywhere it is open.</summary>
+public class Session
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public User? User { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    /// <summary>Wrong guesses of the current password. A borrowed session must not be a way to find it.</summary>
+    public int FailedChecks { get; set; }
+}
+
 public class ApiKey
 {
     public Guid Id { get; set; } = Guid.NewGuid();

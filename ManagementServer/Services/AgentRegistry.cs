@@ -10,6 +10,8 @@ public class LiveAgent(string connectionId, Action abort)
     public AgentStatus? Status { get; set; }
     public DateTime LastSeen { get; set; } = DateTime.UtcNow;
     public DateTime LastPersisted { get; set; }
+    /// <summary>Commands known to belong to this agent, so that progress reports need no database lookup.</summary>
+    public ConcurrentDictionary<Guid, bool> Commands { get; } = new();
 }
 
 /// <summary>In-memory view of connected agents and running commands. Pages subscribe to <see cref="Changed"/>.</summary>

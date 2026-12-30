@@ -14,7 +14,14 @@ namespace ManagementServer.Services;
 /// </summary>
 public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDbContext> factory, ILogger<CertificateIssuer> logger)
 {
-    public async Task<EstOptions?> GetOptionsAsync() => await settings.GetAsync("est.url") is { } url
+    public async Task<EstOptions?> GetOptionsAsync(Guid actorId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await db.RequireAdminAsync(actorId);
+        return await LoadOptionsAsync();
+    }
+
+    private async Task<EstOptions?> LoadOptionsAsync() => await settings.GetAsync("est.url") is { } url
         ? new EstOptions(url, await settings.GetAsync("est.label"), await settings.GetAsync("est.username"),
             await settings.GetSecretAsync("est.password"), await settings.GetAsync("est.trust"))
         : null;
@@ -25,7 +32,7 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
     {
         await using var db = await factory.CreateDbContextAsync();
         var actor = await db.RequireAdminAsync(actorId);
-        var existing = await GetOptionsAsync();
+        var existing = await LoadOptionsAsync();
         if (string.IsNullOrEmpty(options.Password))
         {
             if (existing is not null && existing.BaseUrl != options.BaseUrl) throw new UserErrorException("Enter the password again when changing the CA address.");
@@ -61,7 +68,7 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
         {
             var csr = Convert.FromBase64String(csrBase64);
             var publicKey = ValidateRequest(csr, agent.CertificateNames);
-            var options = await GetOptionsAsync() ?? throw new UserErrorException("No certificate authority is configured on the management server.");
+            var options = await LoadOptionsAsync() ?? throw new UserErrorException("No certificate authority is configured on the management server.");
             using var client = new EstClient(options);
             var chain = await client.IssueChainAsync(csr, publicKey, renew: false);
             db.Audit(agent.Name, "agent.certificate", chain[0].SerialNumber);

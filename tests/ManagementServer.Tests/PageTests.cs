@@ -35,9 +35,10 @@ public class PageTests : BunitContext
         var auth = this.AddAuthorization();
         auth.SetAuthorized("admin");
         auth.SetRoles(AppClaims.AdminRole);
-        using var db = server.Db();
-        auth.SetClaims([.. UserService.CreatePrincipal(db.Users.Single(u => u.Id == server.AdminId)).Claims.Where(c => c.Type is ClaimTypes.NameIdentifier or AppClaims.Stamp)]);
+        auth.SetClaims([.. Claims(server.Session(server.AdminId))]);
     }
+
+    private static IEnumerable<Claim> Claims(ClaimsPrincipal principal) => principal.Claims.Where(c => c.Type is ClaimTypes.NameIdentifier or AppClaims.Stamp or AppClaims.Session);
 
     [Fact]
     public async Task Api_key_can_be_created_and_revoked()
@@ -46,7 +47,9 @@ public class PageTests : BunitContext
         var page = Render<ApiKeys>();
         page.WaitForElement("button.primary", Wait).Click();
         page.Find("input[maxlength]").Change("from the page");
-        page.Find("select:last-of-type");
+        page.Find("form").Submit(); // no agent chosen yet
+        page.WaitForAssertion(() => Assert.Contains("Choose an agent", page.Find("[role=alert]").TextContent), Wait);
+        Assert.Equal("all", page.FindAll("select")[1].QuerySelectorAll("option").Last().GetAttribute("value"));
         page.FindAll("select")[1].Change(agent.Id.ToString());
         page.Find("form").Submit();
         page.WaitForAssertion(() => Assert.StartsWith("oms_", page.Find(".secret pre").TextContent), Wait);
@@ -167,12 +170,13 @@ public class PageTests : BunitContext
         var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == id);
         var auth = this.AddAuthorization();
         auth.SetAuthorized(user.UserName);
-        auth.SetClaims([.. UserService.CreatePrincipal(user).Claims.Where(c => c.Type is ClaimTypes.NameIdentifier or AppClaims.Stamp)]);
+        var session = _server.Session(id);
+        auth.SetClaims([.. Claims(session)]);
         var page = Render<ApiKeys>();
         page.WaitForElement("button.primary", Wait).Click();
         page.Find("input[maxlength]").Change("too late");
 
-        await _server.Get<UserService>().ChangeOwnPasswordAsync(id, "initial password 1", "a brand new password");
+        await _server.Get<UserService>().ChangeOwnPasswordAsync(session, "initial password 1", "a brand new password");
         page.Find("form").Submit();
         page.WaitForAssertion(() => Assert.Contains("session has ended", page.Find("[role=alert]").TextContent), Wait);
         Assert.False(await db.ApiKeys.AnyAsync(k => k.UserId == id));

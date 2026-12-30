@@ -38,12 +38,14 @@
                 </select>
             </label>
             <label>Agent
-                <select @bind="_agentId">
-                    <option value="">All agents I can use</option>
+                <select @bind="_agent" required>
+                    <option value="" disabled>Choose an agent</option>
                     @foreach (var a in _agents)
                     {
                         <option value="@a.Agent.Id">@a.Agent.Name</option>
                     }
+                    <hr />
+                    <option value="all">All agents I can use</option>
                 </select>
             </label>
             <fieldset>
@@ -97,7 +99,7 @@
     private bool _creating, _manageModels, _control;
     private string _name = "", _agentName = "", _agentUrl = "";
     private int _days = 90;
-    private Guid? _agentId;
+    private string _agent = "";
     private string? _created;
 
     protected override async Task LoadAsync()
@@ -108,17 +110,19 @@
 
     private void StartCreate()
     {
-        (_creating, _name, _days, _agentId, _manageModels, _control) = (true, "", 90, null, false, false);
+        (_creating, _name, _days, _agent, _manageModels, _control) = (true, "", 90, "", false, false);
         Error = Notice = null;
     }
 
     private Task CreateAsync() => RunAsync(async () =>
     {
+        if (_agent == "") throw new UserErrorException("Choose an agent.");
+        Guid? agentId = _agent == "all" ? null : Guid.Parse(_agent);
         List<string> scopes = [Scopes.Infer];
         if (_manageModels) scopes.Add(Scopes.Models);
         if (_control) scopes.Add(Scopes.Control);
-        var key = await Keys.CreateAsync(ActorId, _name, _days == 0 ? null : DateTime.UtcNow.AddDays(_days), _agentId, [.. scopes]);
-        var agent = _agents.FirstOrDefault(a => _agentId is null || a.Agent.Id == _agentId)?.Agent;
+        var key = await Keys.CreateAsync(ActorId, _name, _days == 0 ? null : DateTime.UtcNow.AddDays(_days), agentId, [.. scopes]);
+        var agent = _agents.FirstOrDefault(a => agentId is null || a.Agent.Id == agentId)?.Agent;
         (_agentName, _agentUrl) = (agent?.Name ?? "agent-name", agent?.Url ?? "https://agent-address:11443");
         await LoadAsync();
         _creating = false;

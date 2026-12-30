@@ -6,7 +6,7 @@
 <PageTitle>Audit log – Ollama Management Studio</PageTitle>
 <h1>Audit log</h1>
 <Message Error="@Error" />
-<p class="counts">The latest 200 events. Events are kept for one year.</p>
+<p class="counts">Newest first. Events are kept for one year.</p>
 <div class="scroll">
     <table>
         <thead><tr><th scope="col">Time</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Target</th></tr></thead>
@@ -18,7 +18,18 @@
         </tbody>
     </table>
 </div>
+@if (_more)
+{
+    <button disabled="@Busy" @onclick="() => RunAsync(LoadAsync)">Show older events</button>
+}
 @code {
-    private List<AuditEvent> _events = [];
-    protected override async Task LoadAsync() => _events = await Service.AuditLogAsync(ActorId);
+    private readonly List<AuditEvent> _events = [];
+    private bool _more;
+
+    protected override async Task LoadAsync()
+    {
+        var page = await Service.AuditLogAsync(ActorId, _events.LastOrDefault()?.Id);
+        _events.AddRange(page);
+        _more = page.Count == UserService.AuditPage;
+    }
 }

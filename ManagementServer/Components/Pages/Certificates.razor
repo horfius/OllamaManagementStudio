@@ -71,7 +71,7 @@
 
     protected override async Task LoadAsync()
     {
-        if (await Issuer.GetOptionsAsync() is not { } o) return;
+        if (await Issuer.GetOptionsAsync(ActorId) is not { } o) return;
         (_url, _label, _user, _trust, _hasPassword) = (o.BaseUrl, o.Label ?? "", o.Username ?? "", o.TrustPem ?? "", !string.IsNullOrEmpty(o.Password));
     }
 

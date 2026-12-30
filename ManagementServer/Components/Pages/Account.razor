@@ -19,6 +19,7 @@ else
         <label>New password<InputText @bind-Value="Input.Next" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="rule" /></label>
         <p id="rule" class="hint">At least 12 characters.</p>
         <label>Repeat new password<InputText @bind-Value="Input.Repeat" type="password" autocomplete="new-password" required /></label>
+        <label class="check"><InputCheckbox @bind-Value="Input.RevokeKeys" /> Also revoke my API keys, in case someone else had access</label>
         <button>Change password</button>
     </EditForm>
 </section>
@@ -35,7 +36,7 @@ else
         try
         {
             if (Input!.Next != Input.Repeat) throw new UserErrorException("The new passwords don't match.");
-            await Http.SignInAsync(await Users.ChangeOwnPasswordAsync(Http.User.UserId(), Input.Current ?? "", Input.Next ?? ""));
+            await Http.StartSessionAsync(await Users.ChangeOwnPasswordAsync(Http.User, Input.Current ?? "", Input.Next ?? "", Input.RevokeKeys));
             _changed = true;
         }
         catch (UserErrorException e)
@@ -50,5 +51,6 @@ else
         public string? Current { get; set; }
         public string? Next { get; set; }
         public string? Repeat { get; set; }
+        public bool RevokeKeys { get; set; }
     }
 }

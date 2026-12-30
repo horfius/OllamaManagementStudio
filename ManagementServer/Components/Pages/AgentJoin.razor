@@ -32,6 +32,10 @@
 else if (_token is not null)
 {
     <p>This command contains a secret that is shown once. It works for one agent and expires at @Format.Time(_expires).</p>
+    @if (_view?.Agent.CertificateNames.FirstOrDefault(n => Certificate.Info.Names.Contains(n, StringComparer.OrdinalIgnoreCase)) is { } shared)
+    {
+        <p class="message warn">This agent shares the name @shared with the management server, so someone who takes over the agent could pretend to be the server. A separate name for the server avoids that.</p>
+    }
     <h2>Docker</h2>
     @if (IsLoopback)
     {

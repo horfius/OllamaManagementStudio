@@ -12,7 +12,9 @@ public class UserErrorException(string message) : Exception(message);
 public static class AppClaims
 {
     public const string Stamp = "stamp";
+    public const string Session = "sid";
     public const string AdminRole = "Admin";
+    public static Guid? SessionId(this ClaimsPrincipal? principal) => Guid.TryParse(principal?.FindFirstValue(Session), out var id) ? id : null;
     public static Guid UserId(this ClaimsPrincipal principal) => Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!);
 }
 

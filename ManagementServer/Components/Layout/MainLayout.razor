@@ -13,6 +13,7 @@
         <NavLink href="/account">Account</NavLink>
         <AuthorizeView>
             <form method="post" action="/logout" class="session">
+                <AntiforgeryToken />
                 <span>@context.User.Identity?.Name</span>
                 <button class="link">Sign out</button>
             </form>

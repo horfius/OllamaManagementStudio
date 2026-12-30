@@ -20,6 +20,8 @@ public class MaintenanceService(TokenService tokens, IDbContextFactory<AppDbCont
                 var day = now.AddDays(-1);
                 var month = now.AddDays(-30);
                 var year = now.AddDays(-365);
+                var ended = now - UserService.SessionLifetime;
+                await db.Sessions.Where(s => s.CreatedAt < ended).ExecuteDeleteAsync(stoppingToken);
                 await db.Revocations.Where(r => r.At < day).ExecuteDeleteAsync(stoppingToken);
                 await db.Commands.Where(c => c.CompletedAt < month).ExecuteDeleteAsync(stoppingToken);
                 await db.AuditEvents.Where(e => e.At < year).ExecuteDeleteAsync(stoppingToken);

@@ -87,7 +87,8 @@ public class CommandService(IDbContextFactory<AppDbContext> factory, AgentRegist
     public async Task ApplyUpdateAsync(Guid agentId, CommandUpdate update)
     {
         var finished = update.State is not (CommandState.Queued or CommandState.Running);
-        var firstReport = !registry.Progress.ContainsKey(update.Id);
+        var own = registry.Connection(agentId)?.Commands;
+        var firstReport = own?.ContainsKey(update.Id) != true;
         if (finished || firstReport)
         {
             await using var db = await factory.CreateDbContextAsync();
@@ -98,8 +99,13 @@ public class CommandService(IDbContextFactory<AppDbContext> factory, AgentRegist
                 .SetProperty(c => c.Error, error)
                 .SetProperty(c => c.CompletedAt, finished ? DateTime.UtcNow : null));
             if (rows == 0) return;
+            own?.TryAdd(update.Id, true);
         }
-        if (finished) registry.Progress.TryRemove(update.Id, out _);
+        if (finished)
+        {
+            own?.TryRemove(update.Id, out _);
+            registry.Progress.TryRemove(update.Id, out _);
+        }
         else registry.Progress[update.Id] = update;
         registry.Notify(agentId);
     }

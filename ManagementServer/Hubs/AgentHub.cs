@@ -15,6 +15,8 @@ public class AgentHub(
     : Hub<IAgentClient>, IAgentHub
 {
     public const string Scheme = "AgentToken";
+    /// <summary>Connections that passed the check in Hello. Only these receive broadcasts.</summary>
+    public const string Accepted = "accepted";
     private static readonly TimeSpan PersistInterval = TimeSpan.FromMinutes(1);
 
     private Guid AgentId => Guid.Parse(Context.User!.FindFirst("sub")!.Value);
@@ -28,6 +30,7 @@ public class AgentHub(
             throw new HubException("This agent is not registered.");
         }
         registry.Connect(agent.Id, new LiveAgent(Context.ConnectionId, Context.Abort));
+        await Groups.AddToGroupAsync(Context.ConnectionId, Accepted);
         await ReportStatus(status);
         await commands.ResendUnfinishedAsync(agent.Id, Clients.Caller);
         return new AgentWelcome(agent.CertificateNames, await revocations.RecentAsync());
@@ -57,7 +60,7 @@ public class AgentHub(
     public Task<CertificateIssueResponse> RequestCertificate(CertificateIssueRequest request)
     {
         Live();
-        return issuer.IssueAsync(AgentId, request.Csr);
+        return issuer.IssueAsync(AgentId, request.Csr ?? "");
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

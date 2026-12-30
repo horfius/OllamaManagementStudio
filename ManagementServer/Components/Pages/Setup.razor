@@ -41,7 +41,7 @@ else
             Input!.Password = Input.Repeat = null;
             return;
         }
-        await Http.SignInAsync((await Users.SignInAsync(Input.UserName, Input.Password))!);
+        await Http.StartSessionAsync((await Users.SignInAsync(Input.UserName, Input.Password))!);
         Navigation.NavigateTo("/certificates");
     }
 

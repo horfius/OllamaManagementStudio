@@ -218,6 +218,28 @@ namespace ManagementServer.Data.Migrations
                     b.ToTable("Revocations");
                 });
 
+            modelBuilder.Entity("ManagementServer.Data.Session", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("FailedChecks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("Sessions");
+                });
+
             modelBuilder.Entity("ManagementServer.Data.Setting", b =>
                 {
                     b.Property<string>("Key")
@@ -354,6 +376,17 @@ namespace ManagementServer.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Agent");
+                });
+
+            modelBuilder.Entity("ManagementServer.Data.Session", b =>
+                {
+                    b.HasOne("ManagementServer.Data.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("ManagementServer.Data.Agent", b =>
