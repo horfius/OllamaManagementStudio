@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Prepares the data for run.sh: a test CA, plus a server database with an agent and a user -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.*" />
+    <PackageReference Include="xunit.assert" Version="2.*" />
+    <PackageReference Include="xunit.core" Version="2.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Compile Include="..\ManagementServer.Tests\ServerFixture.cs;..\ManagementServer.Tests\FakeCa.cs" LinkBase="Shared" />
+    <ProjectReference Include="..\..\ManagementServer\ManagementServer.csproj" />
+    <ProjectReference Include="..\..\Shared\Shared.csproj" />
+  </ItemGroup>
+  <Target Name="CopyServerManifest" AfterTargets="Publish">
+    <Copy SourceFiles="..\..\ManagementServer\bin\$(Configuration)\net10.0\ManagementServer.staticwebassets.endpoints.json" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>

@@ -1,0 +1,17 @@
+@AgentService_HostAddress = https://localhost:11443
+@Token = paste-an-api-key-or-token
+
+GET {{AgentService_HostAddress}}/healthz
+
+###
+
+GET {{AgentService_HostAddress}}/ollama/service
+Authorization: Bearer {{Token}}
+Accept: application/json
+
+###
+
+GET {{AgentService_HostAddress}}/api/tags
+Authorization: Bearer {{Token}}
+
+###

@@ -1,0 +1,254 @@
+@page "/agents/{Id:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits ActorPage
+@implements IDisposable
+@inject AgentDirectory Directory
+@inject AgentRegistry Registry
+@inject CommandService Commands
+@inject NavigationManager Navigation
+<PageTitle>@(_view?.Agent.Name ?? "Agent") – Ollama Management Studio</PageTitle>
+@if (_view is null)
+{
+    <h1>Agent</h1>
+    <p class="empty">@(Loaded ? "This agent doesn't exist, or you don't have access to it." : "Loading…")</p>
+    return;
+}
+<div class="heading">
+    <h1>@_view.Agent.Name</h1>
+    <Health Value="_view.Health" />
+    <span class="muted">Last seen: @Format.Ago(_view.LastSeen)</span>
+</div>
+<Message Error="@Error" Notice="@Notice" />
+@if (_view.Problem is { } problem)
+{
+    <p class="message warn">@problem</p>
+}
+@if (_view.Health == AgentHealth.Offline)
+{
+    <p class="message">The agent is offline. This is the last known state, and changes are disabled until it reconnects.</p>
+}
+
+@if (_view.CanManage)
+{
+    <form class="inline" @onsubmit="PullAsync">
+        <label>Pull model<input @bind="_model" placeholder="llama3.2:3b" required disabled="@(!Live)" /></label>
+        <button class="primary" disabled="@(!Live || Busy)">Pull</button>
+        <a href="https://ollama.com/library" target="_blank" rel="noreferrer">Browse the Ollama library</a>
+    </form>
+    @foreach (var command in _commands.Where(c => c.State is CommandState.Queued or CommandState.Running || (c.State != CommandState.Succeeded && !_dismissed.Contains(c.Id) && c.CompletedAt > DateTime.UtcNow.AddHours(-1))))
+    {
+        var progress = Registry.Progress.GetValueOrDefault(command.Id);
+        <div class="task" role="group" aria-label="@Describe(command)">
+            <strong>@Describe(command)</strong>
+            @if (command.State is CommandState.Queued or CommandState.Running)
+            {
+                @if (progress is { Total: > 0, Completed: { } completed })
+                {
+                    <progress max="100" value="@(completed * 100 / progress.Total)" aria-label="@Describe(command)"></progress>
+                    <span class="muted">@Format.Bytes(completed) of @Format.Bytes(progress.Total.Value) (@(completed * 100 / progress.Total)%)</span>
+                }
+                else
+                {
+                    <progress aria-label="@Describe(command)"></progress>
+                }
+                <span class="muted">@(!Live ? "Agent offline, progress unknown" : progress?.Phase ?? "Waiting")</span>
+                <button disabled="@(!Live)" @onclick="() => RunAsync(() => Commands.CancelAsync(ActorId, command.Id))">Cancel</button>
+            }
+            else
+            {
+                <span class="danger-text">@command.State@(command.Error is null ? "" : $": {command.Error}")</span>
+                <button @onclick="() => _dismissed.Add(command.Id)">Dismiss</button>
+            }
+        </div>
+    }
+}
+
+<section>
+    <h2>Models</h2>
+    @if (_view.Status is { Selected: { State: not ModelState.Stopped } missing } current && !current.Models.Any(m => IsSelected(current, m)))
+    {
+        <p>
+            <strong>@missing.Name</strong> is set to run, but is not in the list below.
+            @if (_view.CanManage)
+            {
+                <button disabled="@(!Live)" @onclick="() => RunAsync(() => Commands.SendAsync(ActorId, Id, CommandType.StopModel, missing.Name))">Stop @missing.Name</button>
+            }
+        </p>
+    }
+    @if (_view.Status is not { Models.Count: > 0 } status)
+    {
+        <p class="empty">@EmptyText</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="@(Live ? null : "stale")">
+                <thead><tr><th scope="col">Name</th><th scope="col">Parameters</th><th scope="col">Quantization</th><th scope="col" class="num">Size</th><th scope="col">Modified</th><th scope="col">Status</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead>
+                <tbody>
+                @foreach (var m in status.Models.OrderBy(m => m.Name))
+                {
+                    <tr>
+                        <td>@m.Name</td>
+                        <td>@(m.ParameterSize ?? "–")</td>
+                        <td>@(m.Quantization ?? "–")</td>
+                        <td class="num">@Format.Bytes(m.Size)</td>
+                        <td>@Format.Date(m.ModifiedAt)</td>
+                        <td>@ModelStatus(status, m)</td>
+                        <td>
+                            @if (_view.CanManage)
+                            {
+                                @if (IsSelected(status, m) && status.Selected!.State != ModelState.Stopped)
+                                {
+                                    <button class="link" disabled="@(!Live)" aria-label="@($"Stop {m.Name}")" @onclick="() => SendAsync(CommandType.StopModel, m)">Stop</button>
+                                }
+                                else
+                                {
+                                    <button class="link" disabled="@(!Live)" aria-label="@($"Start {m.Name}")" @onclick="() => StartAsync(status, m)">Start</button>
+                                }
+                                <button class="link danger-text" disabled="@(!Live)" aria-label="@($"Delete {m.Name}")" @onclick="() => DeleteAsync(m)">Delete</button>
+                            }
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+<section>
+    <h2>Details</h2>
+    <dl>
+        <dt>Address</dt><dd><code>@_view.Agent.Url</code></dd>
+        <dt>Ollama</dt>
+        <dd>
+            @(_view.Status is null ? "Unknown" : $"{_view.Status.Ollama} {_view.Status.OllamaVersion} ({_view.Status.HostMode})")
+            @if (_view.Status?.OllamaDownSince is { } since && Live)
+            {
+                <div class="danger-text">Down since @Format.Time(since). @_view.Status.OllamaError</div>
+            }
+        </dd>
+        <dt>Agent version</dt><dd>@(_view.Status?.AgentVersion ?? "Unknown")</dd>
+        <dt>Certificate</dt><dd>@(_view.Status?.CertificateExpiresAt is { } expires ? $"Expires {Format.Date(expires)}" : "None")</dd>
+    </dl>
+    <AuthorizeView Roles="@AppClaims.AdminRole">
+        <form class="inline" @onsubmit="SaveNamesAsync" @onsubmit:preventDefault>
+            <label>Certificate names<input @bind="_names" required /></label>
+            <label>Port<input type="number" min="1" max="65535" @bind="_port" required /></label>
+            <button disabled="@Busy">Save</button>
+        </form>
+        <div class="actions start">
+            <button disabled="@(!Live)" @onclick="RenewAsync">Renew certificate</button>
+            <a class="button" href="/agents/@Id/join">New join command</a>
+            <button class="danger-outline" @onclick="RemoveAsync">Remove agent</button>
+        </div>
+    </AuthorizeView>
+</section>
+<Confirm @ref="_confirm" />
+@code {
+    [Parameter] public Guid Id { get; set; }
+    private AgentView? _view;
+    private List<Command> _commands = [];
+    private readonly HashSet<Guid> _dismissed = [];
+    private Confirm _confirm = null!;
+    private Timer? _timer;
+    private string _model = "", _names = "";
+    private int _port;
+
+    private bool Live => _view?.Health is AgentHealth.Online or AgentHealth.NeedsAttention;
+
+    private string EmptyText =>
+        Live && _view!.Status?.Ollama != OllamaState.Running ? "The models are unknown while Ollama is down."
+        : _view!.Models.Contains(TokenConstants.AllModels) ? "No models on this agent."
+        : "No models on this agent that you have access to.";
+
+    private static string Describe(Command c) => c.Type switch
+    {
+        CommandType.PullModel => $"Pull {c.Model}",
+        CommandType.DeleteModel => $"Delete {c.Model}",
+        CommandType.StartModel => $"Start {c.Model}",
+        _ => $"Stop {c.Model}",
+    };
+
+    protected override async Task LoadAsync()
+    {
+        await RefreshAsync();
+        if (_view is not null) (_names, _port) = (string.Join(", ", _view.Agent.CertificateNames), _view.Agent.Port);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _view = await Directory.GetAsync(ActorId, Id);
+        _commands = _view is { CanManage: true } ? await Commands.RecentAsync(ActorId, Id) : [];
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            // Quiet refresh: must not clear a message the user is reading
+            try
+            {
+                await RequireSessionAsync();
+                await RefreshAsync();
+            }
+            catch (Exception e) when (e is AccessDeniedException or UserErrorException)
+            {
+                _view = null;
+                _timer?.Dispose();
+            }
+            StateHasChanged();
+        }), null, 1000, 1000);
+    }
+
+    private Task PullAsync() => RunAsync(async () =>
+    {
+        await Commands.SendAsync(ActorId, Id, CommandType.PullModel, _model);
+        _model = "";
+        await RefreshAsync();
+    });
+
+    private async Task DeleteAsync(InstalledModel m)
+    {
+        if (await _confirm.AskAsync($"Delete {m.Name} from {_view!.Agent.Name}?",
+            $"This frees up to {Format.Bytes(m.Size)}. Applications using this model on this agent will fail until it's pulled again.", "Delete model"))
+            await RunAsync(() => Commands.SendAsync(ActorId, Id, CommandType.DeleteModel, m.Name));
+    }
+
+    private static bool IsSelected(AgentStatus status, InstalledModel m) =>
+        status.Selected is { } selected && ModelName.TryNormalize(selected.Name, out var a) && ModelName.TryNormalize(m.Name, out var b) && a == b;
+
+    private static string ModelStatus(AgentStatus status, InstalledModel m) =>
+        IsSelected(status, m) && status.Selected!.State is not ModelState.Stopped and var state
+            ? state switch { ModelState.Faulting => "Failed to start", ModelState.Running => "Running", ModelState.Starting => "Starting…", _ => "Stopping…" }
+            : status.LoadedModels.Contains(m.Name) ? "Loaded on demand" : "Not loaded";
+
+    private Task SendAsync(CommandType type, InstalledModel m) => RunAsync(() => Commands.SendAsync(ActorId, Id, type, m.Name));
+
+    private async Task StartAsync(AgentStatus status, InstalledModel m)
+    {
+        if (status.Selected is { State: not ModelState.Stopped } current && !await _confirm.AskAsync($"Start {m.Name} instead of {current.Name}?",
+            $"An agent keeps one model running. {current.Name} will be unloaded from memory.", "Switch model")) return;
+        await SendAsync(CommandType.StartModel, m);
+    }
+
+    private async Task SaveNamesAsync()
+    {
+        if (await RunAsync(async () => { await Directory.UpdateNamesAsync(ActorId, Id, _names, _port); await RefreshAsync(); })) Notice = "Saved.";
+    }
+
+    private async Task RenewAsync()
+    {
+        if (await RunAsync(() => Directory.RequestRenewalAsync(ActorId, Id))) Notice = "Renewal requested.";
+    }
+
+    private async Task RemoveAsync()
+    {
+        if (!await _confirm.AskAsync($"Remove {_view!.Agent.Name}?",
+            "The management server will stop managing this agent. Ollama and its models stay on the machine. To manage it again, you'll need to join it again.", "Remove agent")) return;
+        if (await RunAsync(() => Directory.RemoveAsync(ActorId, Id))) Navigation.NavigateTo("/agents");
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

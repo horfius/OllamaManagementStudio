@@ -1,0 +1,110 @@
+@page "/certificates"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inherits ActorPage
+@inject ServerCertificateService Certificate
+@inject CertificateIssuer Issuer
+<PageTitle>Certificates – Ollama Management Studio</PageTitle>
+<h1>Certificates</h1>
+<Message Error="@Error" Notice="@Notice" />
+<section>
+    <h2>Management server</h2>
+    @if (Certificate.FolderError is { } folderError)
+    {
+        <p class="message error" role="alert">The files in the certificate folder can't be used: @folderError</p>
+    }
+    @if (Certificate.Info.IsTemporary)
+    {
+        <p class="message warn">This is a temporary self-signed certificate. Upload one that your browsers and agents trust.</p>
+    }
+    else if (Certificate.Info.NotAfter < DateTime.UtcNow.AddDays(30))
+    {
+        <p class="message warn">This certificate expires on @Format.Date(Certificate.Info.NotAfter). Upload a new one before then.</p>
+    }
+    <CertificateFacts Info="Certificate.Info" />
+
+    @if (Certificate.Info.IsFromDirectory)
+    {
+        <p>This certificate comes from the server's certificate folder. Replace the files there; the server picks them up within a minute.</p>
+    }
+    else
+    {
+        <form class="panel narrow" @onsubmit="ApplyAsync">
+            <h3>Replace certificate</h3>
+            <label>Certificate (PFX, or PEM with its chain)<InputFile OnChange="e => ReadAsync(e, true)" accept=".pfx,.p12,.pem,.crt,.cer" /></label>
+            <label>Private key (PEM only)<InputFile OnChange="e => ReadAsync(e, false)" accept=".pem,.key" /></label>
+            <label>Password, if any<input type="password" @bind="_filePassword" autocomplete="off" /></label>
+            @if (_preview is null)
+            {
+                <button type="button" disabled="@(_certificate is null || Busy)" @onclick="CheckAsync">Check certificate</button>
+            }
+            else
+            {
+                <CertificateFacts Info="_preview" />
+                <p class="hint">Browsers and agents will use this certificate for new connections. If they don't trust it, they won't be able to connect.</p>
+                <div class="actions">
+                    <button type="button" @onclick="() => _preview = null">Cancel</button>
+                    <button class="primary" disabled="@Busy">Replace certificate</button>
+                </div>
+            }
+        </form>
+    }
+</section>
+<section>
+    <h2>Certificate authority for agents</h2>
+    <p>Agents send their requests here, and the server forwards them to Ultimate CA Manager over EST. Turn EST on there and map a label to the issuing CA you want.</p>
+    <form class="panel narrow" @onsubmit="SaveCaAsync">
+        <label>CA address<input type="url" @bind="_url" required placeholder="https://ucm.example.lan:8443" /></label>
+        <label>EST label<input @bind="_label" placeholder="ollama-agents" aria-describedby="label-hint" /></label>
+        <p class="hint" id="label-hint">Selects the issuing CA. Leave empty for the default EST CA.</p>
+        <label>EST username<input @bind="_user" autocomplete="off" /></label>
+        <label>EST password<input type="password" @bind="_password" autocomplete="off" placeholder="@(_hasPassword ? "Unchanged" : "")" /></label>
+        <label>Root certificate that signed the CA's own HTTPS certificate (PEM)<textarea @bind="_trust" rows="5" spellcheck="false" placeholder="Leave empty if this machine already trusts it"></textarea></label>
+        <button class="primary" disabled="@Busy">@(Busy ? "Contacting the CA…" : "Test and save")</button>
+    </form>
+</section>
+@code {
+    private byte[]? _certificate, _key;
+    private string _filePassword = "", _url = "", _label = "", _user = "", _password = "", _trust = "";
+    private bool _hasPassword;
+    private CertificateInfo? _preview;
+
+    protected override async Task LoadAsync()
+    {
+        if (await Issuer.GetOptionsAsync() is not { } o) return;
+        (_url, _label, _user, _trust, _hasPassword) = (o.BaseUrl, o.Label ?? "", o.Username ?? "", o.TrustPem ?? "", !string.IsNullOrEmpty(o.Password));
+    }
+
+    private Task ReadAsync(InputFileChangeEventArgs e, bool isCertificate) => RunAsync(async () =>
+    {
+        _preview = null;
+        if (e.File.Size > 256 * 1024) throw new UserErrorException("That file is too large to be a certificate.");
+        using var buffer = new MemoryStream();
+        await e.File.OpenReadStream(256 * 1024).CopyToAsync(buffer);
+        if (isCertificate) _certificate = buffer.ToArray(); else _key = buffer.ToArray();
+    });
+
+    private Task CheckAsync() => RunAsync(() =>
+    {
+        _preview = Certificate.Inspect(_certificate!, _key, _filePassword);
+        return Task.CompletedTask;
+    });
+
+    private async Task ApplyAsync()
+    {
+        if (_preview is null) { await CheckAsync(); return; }
+        if (!await RunAsync(() => Certificate.ReplaceAsync(ActorId, _certificate!, _key, _filePassword))) return;
+        (_preview, _certificate, _key, _filePassword) = (null, null, null, "");
+        Notice = "Certificate replaced. Reload the page to use it.";
+    }
+
+    private async Task SaveCaAsync()
+    {
+        string[] subjects = [];
+        if (await RunAsync(async () => { subjects = await Issuer.TestAndSaveAsync(ActorId, new EstOptions(_url.Trim(), Clean(_label), Clean(_user), _password, Clean(_trust))); await LoadAsync(); }))
+            Notice = $"Saved. The CA answered with: {string.Join("; ", subjects)}. The username and password are checked when the first agent requests a certificate.";
+        _password = "";
+    }
+
+    private static string? Clean(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}

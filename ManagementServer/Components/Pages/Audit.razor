@@ -1,0 +1,24 @@
+@page "/audit"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode InteractiveServer
+@inherits ActorPage
+@inject UserService Service
+<PageTitle>Audit log – Ollama Management Studio</PageTitle>
+<h1>Audit log</h1>
+<Message Error="@Error" />
+<p class="counts">The latest 200 events. Events are kept for one year.</p>
+<div class="scroll">
+    <table>
+        <thead><tr><th scope="col">Time</th><th scope="col">Who</th><th scope="col">Action</th><th scope="col">Target</th></tr></thead>
+        <tbody>
+        @foreach (var e in _events)
+        {
+            <tr><td>@Format.Time(e.At)</td><td>@e.Actor</td><td>@e.Action</td><td>@e.Target</td></tr>
+        }
+        </tbody>
+    </table>
+</div>
+@code {
+    private List<AuditEvent> _events = [];
+    protected override async Task LoadAsync() => _events = await Service.AuditLogAsync(ActorId);
+}

@@ -1,0 +1,40 @@
+@page "/login"
+@layout PlainLayout
+@inject UserService Users
+@inject NavigationManager Navigation
+<PageTitle>Sign in – Ollama Management Studio</PageTitle>
+<h1>Sign in</h1>
+<Message Error="@_error" />
+<EditForm Model="Input" FormName="login" OnSubmit="SubmitAsync">
+    <label>Username<InputText @bind-Value="Input!.UserName" autocomplete="username" required autofocus /></label>
+    <label>Password<InputText @bind-Value="Input.Password" type="password" autocomplete="current-password" required /></label>
+    <button class="primary">Sign in</button>
+</EditForm>
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+    [SupplyParameterFromForm] private LoginModel? Input { get; set; }
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    private string? _error;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SubmitAsync()
+    {
+        var principal = await Users.SignInAsync(Input!.UserName, Input.Password);
+        Input.Password = null;
+        if (principal is null)
+        {
+            _error = "Username or password is incorrect. After five failed attempts, an account is locked for 10 minutes.";
+            return;
+        }
+        await Http.SignInAsync(principal);
+        var local = ReturnUrl is ['/', ..] && ReturnUrl is not ['/', '/' or '\\', ..];
+        Navigation.NavigateTo(local ? ReturnUrl! : "/agents");
+    }
+
+    private class LoginModel
+    {
+        public string? UserName { get; set; }
+        public string? Password { get; set; }
+    }
+}

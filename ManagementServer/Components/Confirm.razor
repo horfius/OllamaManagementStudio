@@ -1,0 +1,41 @@
+@inject IJSRuntime Js
+<dialog @ref="_dialog" aria-labelledby="@_id" @onclose="Closed">
+    @if (_open)
+    {
+        <h2 id="@_id">@_title</h2>
+        <p>@_text</p>
+        <div class="actions">
+            <button type="button" autofocus @onclick="() => Finish(false)">Cancel</button>
+            <button type="button" class="danger" @onclick="() => Finish(true)">@_action</button>
+        </div>
+    }
+</dialog>
+@code {
+    private readonly string _id = $"c{Guid.NewGuid():N}";
+    private ElementReference _dialog;
+    private bool _open;
+    private string _title = "", _text = "", _action = "";
+    private TaskCompletionSource<bool>? _result;
+
+    public async Task<bool> AskAsync(string title, string text, string action)
+    {
+        (_title, _text, _action, _open) = (title, text, action, true);
+        _result = new TaskCompletionSource<bool>();
+        StateHasChanged();
+        await Js.InvokeVoidAsync("oms.showDialog", _dialog);
+        return await _result.Task;
+    }
+
+    private async Task Finish(bool confirmed)
+    {
+        _result?.TrySetResult(confirmed);
+        _open = false;
+        await Js.InvokeVoidAsync("oms.closeDialog", _dialog);
+    }
+
+    private void Closed() // also reached with Escape
+    {
+        _result?.TrySetResult(false);
+        _open = false;
+    }
+}

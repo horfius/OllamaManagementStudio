@@ -1,0 +1,133 @@
+@inherits ActorPage
+@inject ApiKeyService Keys
+@inject AgentDirectory Agents
+@inject NavigationManager Navigation
+<section>
+    <div class="heading">
+        <h2>API keys</h2>
+        @if (!_creating && _created is null)
+        {
+            <button class="primary" @onclick="StartCreate">Create API key</button>
+        }
+    </div>
+    <Message Error="@Error" Notice="@Notice" />
+
+    @if (_created is not null)
+    {
+        <div class="panel">
+            <p><strong>Copy this key now. You won't be able to see it again.</strong> If you lose it, revoke it and create another.</p>
+            <Secret Label="API key" Value="@_created" />
+            <h3>Use it with an Ollama or OpenAI client</h3>
+            <p>Set the base URL to the agent and use the key as the bearer token or API key.</p>
+            <Secret Label="Example" Value="@($"curl {_agentUrl}/api/tags -H \"Authorization: Bearer $OMS_API_KEY\"")" />
+            <h3>Or exchange it for a 15-minute token</h3>
+            <Secret Label="Example" Value="@($"curl -X POST {Navigation.BaseUri}api/v1/token -H \"Authorization: Bearer $OMS_API_KEY\" -H \"Content-Type: application/json\" -d '{{\"agent\":\"{_agentName}\"}}'")" />
+            <button @onclick="() => _created = null">I've saved the key</button>
+        </div>
+    }
+    else if (_creating)
+    {
+        <form class="panel narrow" @onsubmit="CreateAsync">
+            <label>Name<input @bind="_name" maxlength="64" required placeholder="e.g. home-assistant" /></label>
+            <label>Expires
+                <select @bind="_days">
+                    <option value="30">In 30 days</option>
+                    <option value="90">In 90 days</option>
+                    <option value="365">In 1 year</option>
+                    <option value="0">Never</option>
+                </select>
+            </label>
+            <label>Agent
+                <select @bind="_agentId">
+                    <option value="">All agents I can use</option>
+                    @foreach (var a in _agents)
+                    {
+                        <option value="@a.Agent.Id">@a.Agent.Name</option>
+                    }
+                </select>
+            </label>
+            <fieldset>
+                <legend>Permissions</legend>
+                <label class="check"><input type="checkbox" checked disabled /> Run models and list them</label>
+                @if (_agents.Any(a => a.CanManage))
+                {
+                    <label class="check"><input type="checkbox" @bind="_manageModels" /> Pull and delete models</label>
+                    <label class="check"><input type="checkbox" @bind="_control" /> Start and stop models</label>
+                }
+            </fieldset>
+            <div class="actions">
+                <button type="button" @onclick="() => _creating = false">Cancel</button>
+                <button class="primary" disabled="@Busy">Create key</button>
+            </div>
+        </form>
+    }
+
+    @if (Loaded && _keys.Count == 0)
+    {
+        <p class="empty">No API keys. Create one to let an application call your agents.</p>
+    }
+    else if (_keys.Count > 0)
+    {
+        <div class="scroll">
+            <table>
+                <thead><tr><th scope="col">Name</th><th scope="col">Key</th><th scope="col">Agent</th><th scope="col">Permissions</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead>
+                <tbody>
+                @foreach (var key in _keys)
+                {
+                    <tr>
+                        <td>@key.Name</td>
+                        <td><code>oms_@(key.Id.ToString("N")[..8])…</code></td>
+                        <td>@(key.Agent?.Name ?? "All")</td>
+                        <td>@string.Join(", ", key.Scopes)</td>
+                        <td>@Format.Ago(key.LastUsedAt)</td>
+                        <td>@(key.ExpiresAt < DateTime.UtcNow ? "Expired" : Format.Date(key.ExpiresAt))</td>
+                        <td><button class="link danger-text" aria-label="@($"Revoke {key.Name}")" @onclick="() => RevokeAsync(key)">Revoke</button></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<Confirm @ref="_confirm" />
+@code {
+    private List<ApiKey> _keys = [];
+    private List<AgentView> _agents = [];
+    private Confirm _confirm = null!;
+    private bool _creating, _manageModels, _control;
+    private string _name = "", _agentName = "", _agentUrl = "";
+    private int _days = 90;
+    private Guid? _agentId;
+    private string? _created;
+
+    protected override async Task LoadAsync()
+    {
+        _keys = await Keys.ListOwnAsync(ActorId);
+        _agents = await Agents.ListAsync(ActorId);
+    }
+
+    private void StartCreate()
+    {
+        (_creating, _name, _days, _agentId, _manageModels, _control) = (true, "", 90, null, false, false);
+        Error = Notice = null;
+    }
+
+    private Task CreateAsync() => RunAsync(async () =>
+    {
+        List<string> scopes = [Scopes.Infer];
+        if (_manageModels) scopes.Add(Scopes.Models);
+        if (_control) scopes.Add(Scopes.Control);
+        var key = await Keys.CreateAsync(ActorId, _name, _days == 0 ? null : DateTime.UtcNow.AddDays(_days), _agentId, [.. scopes]);
+        var agent = _agents.FirstOrDefault(a => _agentId is null || a.Agent.Id == _agentId)?.Agent;
+        (_agentName, _agentUrl) = (agent?.Name ?? "agent-name", agent?.Url ?? "https://agent-address:11443");
+        await LoadAsync();
+        _creating = false;
+        _created = key;
+    });
+
+    private async Task RevokeAsync(ApiKey key)
+    {
+        if (!await _confirm.AskAsync($"Revoke “{key.Name}”?", "Applications using this key will stop working. This can't be undone.", "Revoke key")) return;
+        if (await RunAsync(async () => { await Keys.RevokeAsync(ActorId, key.Id); await LoadAsync(); })) Notice = $"Revoked “{key.Name}”.";
+    }
+}

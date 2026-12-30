@@ -1,0 +1,113 @@
+@page "/agents/join"
+@page "/agents/{Id:guid}/join"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@inherits ActorPage
+@implements IDisposable
+@inject AgentDirectory Directory
+@inject ServerCertificateService Certificate
+@inject NavigationManager Navigation
+<PageTitle>Join agent – Ollama Management Studio</PageTitle>
+<h1>@(Id is null ? "Join agent" : "Rejoin agent")</h1>
+<Message Error="@Error" />
+
+@if (Certificate.Info.IsTemporary)
+{
+    <p class="message warn">The server still uses its temporary certificate. <a href="/certificates">Install the permanent one</a> first: an agent that is offline during the change must be joined again.</p>
+}
+@if (!IsNameCovered)
+{
+    <p class="message warn">The server's certificate doesn't cover @Host, the address you opened this page with. Agents will refuse to connect to it. Use one of these names instead: @string.Join(", ", Certificate.Info.Names).</p>
+}
+@if (_token is null && Id is null)
+{
+    <form class="panel narrow" @onsubmit="CreateAsync">
+        <label>Name<input @bind="_name" maxlength="64" required placeholder="e.g. gpu-box-1" /></label>
+        <label>Addresses applications will use<input @bind="_names" required placeholder="gpu-box-1.lan, 192.168.1.20" aria-describedby="names-hint" /></label>
+        <p class="hint" id="names-hint">DNS names or IP addresses, separated by commas. The agent's certificate will be valid for exactly these.</p>
+        <label>Port<input type="number" min="1" max="65535" @bind="_port" required /></label>
+        <button class="primary" disabled="@Busy">Create join command</button>
+    </form>
+}
+else if (_token is not null)
+{
+    <p>This command contains a secret that is shown once. It works for one agent and expires at @Format.Time(_expires).</p>
+    <h2>Docker</h2>
+    @if (IsLoopback)
+    {
+        <p class="message warn">You opened this page as @Host, which means something else inside a container. Open it by the server's network name to get a working Docker command.</p>
+    }
+    <Secret Label="Runs the agent and Ollama together" Value="@Docker" />
+    <p class="hint">Build the image on that machine first, as the README describes. Ollama is included and can be reached only through the agent. For an NVIDIA GPU, add <code>--gpus all</code>. Models are kept in the volume <code>ollama</code>, the same one Ollama's own instructions use; stop any other container that uses it first.</p>
+    <h2>Windows or Linux without Docker</h2>
+    <Secret Label="Run in the agent's folder, then start the agent" Value="@BareMetal" />
+    <p class="hint">On Windows, run <code>.\AgentService.exe</code> with the same arguments.</p>
+
+    <h2>Progress</h2>
+    <ol class="checklist" role="status">
+        <li class="@Step(_view?.Agent.JoinedAt >= _started)">Agent joined</li>
+        <li class="@Step(Connected)">Connected to this server</li>
+        <li class="@Step(Connected && _view!.Status!.Ollama == OllamaState.Running)">Ollama is running</li>
+        <li class="@Step(Connected && _view!.Status!.CertificateExpiresAt > DateTime.UtcNow)">
+            Certificate issued
+            @if (Connected && _view!.Status!.CertificateError is { } problem)
+            {
+                <span class="danger-text">– @problem</span>
+            }
+        </li>
+    </ol>
+    <a class="button" href="/agents/@_agentId">Open agent</a>
+}
+@code {
+    [Parameter] public Guid? Id { get; set; }
+    private string _name = "", _names = "";
+    private int _port = 11443;
+    private string? _token;
+    private Guid _agentId;
+    private DateTime _expires, _started;
+    private AgentView? _view;
+    private Timer? _timer;
+
+    private bool Connected => _view is { Health: AgentHealth.Online or AgentHealth.NeedsAttention } && _view.Agent.JoinedAt >= _started;
+    private static string Step(bool? done) => done == true ? "done" : "waiting";
+    private string Server => Navigation.BaseUri.TrimEnd('/');
+    private string Fingerprint => Certificate.Info.AnchorFingerprint;
+    private bool IsLoopback => new Uri(Navigation.BaseUri).IsLoopback;
+    private bool IsNameCovered => Certificate.Info.Names.Any(n => string.Equals(n, Host, StringComparison.OrdinalIgnoreCase)
+        || (n.StartsWith("*.") && Host.Split('.', 2) is [_, var parent] && string.Equals(parent, n[2..], StringComparison.OrdinalIgnoreCase)));
+    private string Host => new Uri(Navigation.BaseUri).Host.Trim('[', ']');
+
+    // One line, because shells disagree about line continuations. --pull=never: the image is built locally, and the
+    // same name on a public registry could belong to someone else, who would receive the token.
+    private string Docker => (Id is null ? "" : "docker rm -f oms-agent; ") +
+        "docker run -d --pull=never --name oms-agent --restart unless-stopped --init --cap-drop ALL --security-opt no-new-privileges " +
+        $"-p {_port}:11443 -v oms-agent:/var/lib/oms-agent -v ollama:/root/.ollama " +
+        $"-e Agent__ServerUrl={Server} -e Agent__JoinToken={_token} -e Agent__ServerFingerprint={Fingerprint} ollama-management-studio/agent";
+    private string BareMetal => $"./AgentService join --server {Server} --token {_token} --fingerprint {Fingerprint}";
+
+    protected override async Task LoadAsync()
+    {
+        if (Id is not { } id) return;
+        var view = await Directory.GetAsync(ActorId, id) ?? throw new UserErrorException("That agent no longer exists.");
+        _port = view.Agent.Port;
+        Begin(id, await Directory.RenewJoinTokenAsync(ActorId, id));
+    }
+
+    private Task CreateAsync() => RunAsync(async () =>
+    {
+        var (id, token) = await Directory.CreateAsync(ActorId, _name, _names, _port);
+        Begin(id, token);
+    });
+
+    private void Begin(Guid id, string token)
+    {
+        (_agentId, _token, _started, _expires) = (id, token, DateTime.UtcNow, DateTime.UtcNow + AgentDirectory.JoinTokenLifetime);
+        _timer = new Timer(_ => InvokeAsync(async () =>
+        {
+            if (!await RunAsync(async () => _view = await Directory.GetAsync(ActorId, id))) _timer?.Dispose();
+            StateHasChanged();
+        }), null, 1000, 2000);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}

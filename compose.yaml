@@ -1,0 +1,36 @@
+# The management server, plus optionally one agent on the same machine. On other machines run only the agent service.
+services:
+  server:
+    build: { context: ., dockerfile: ManagementServer/Dockerfile }
+    image: ollama-management-studio/server
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp] # .NET writes new encryption keys through a temporary file
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["7443:7443"]
+    volumes:
+      - ${OMS_DATA:-./.data/db}:/data
+      # A folder with tls.crt and tls.key (or server.pfx). Without it, upload the certificate in the web UI.
+      - ${OMS_CERTS:-./.data/oms-certs}:/certs:ro
+
+  # docker compose --profile agent up -d, after creating the agent in the web UI
+  agent:
+    profiles: [agent]
+    build: { context: ., dockerfile: AgentService/Dockerfile }
+    image: ollama-management-studio/agent
+    restart: unless-stopped
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["11443:11443"]
+    environment:
+      Agent__ServerUrl: ${OMS_SERVER_URL:-}
+      Agent__JoinToken: ${OMS_JOIN_TOKEN:-}
+      Agent__ServerFingerprint: ${OMS_SERVER_FINGERPRINT:-}
+    volumes:
+      - ./.data/agent:/var/lib/oms-agent
+      - ./.data/models:/root/.ollama
+    # NVIDIA GPU:
+    # gpus: all

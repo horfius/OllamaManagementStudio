@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "management-server",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "ManagementServer", "--no-build"],
+      "port": 7443,
+      "url": "https://localhost:7443"
+    }
+  ]
+}

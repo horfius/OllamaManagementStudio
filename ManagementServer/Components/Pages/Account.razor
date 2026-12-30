@@ -1,0 +1,54 @@
+@page "/account"
+@attribute [Authorize]
+@inject UserService Users
+<PageTitle>Account – Ollama Management Studio</PageTitle>
+<h1>Account</h1>
+@if (Http.Items.ContainsKey("must-change-password") && !_changed)
+{
+    <p class="message warn" role="alert">Choose your own password to continue. The current one was set by an administrator.</p>
+}
+else
+{
+    <ApiKeys @rendermode="InteractiveServer" />
+}
+<section>
+    <h2>Password</h2>
+    <Message Error="@_error" Notice="@(_changed ? "Password changed. Your other sessions have been signed out." : null)" />
+    <EditForm Model="Input" FormName="password" OnSubmit="SubmitAsync" class="narrow">
+        <label>Current password<InputText @bind-Value="Input!.Current" type="password" autocomplete="current-password" required /></label>
+        <label>New password<InputText @bind-Value="Input.Next" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="rule" /></label>
+        <p id="rule" class="hint">At least 12 characters.</p>
+        <label>Repeat new password<InputText @bind-Value="Input.Repeat" type="password" autocomplete="new-password" required /></label>
+        <button>Change password</button>
+    </EditForm>
+</section>
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+    [SupplyParameterFromForm] private PasswordModel? Input { get; set; }
+    private string? _error;
+    private bool _changed;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SubmitAsync()
+    {
+        try
+        {
+            if (Input!.Next != Input.Repeat) throw new UserErrorException("The new passwords don't match.");
+            await Http.SignInAsync(await Users.ChangeOwnPasswordAsync(Http.User.UserId(), Input.Current ?? "", Input.Next ?? ""));
+            _changed = true;
+        }
+        catch (UserErrorException e)
+        {
+            _error = e.Message;
+        }
+        Input = new();
+    }
+
+    private class PasswordModel
+    {
+        public string? Current { get; set; }
+        public string? Next { get; set; }
+        public string? Repeat { get; set; }
+    }
+}

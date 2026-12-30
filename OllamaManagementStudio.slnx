@@ -1,0 +1,11 @@
+<Solution>
+  <Project Path="AgentService/AgentService.csproj" />
+  <Project Path="ManagementServer/ManagementServer.csproj" />
+  <Project Path="Shared/Shared.csproj" />
+  <Folder Name="/tests/">
+    <Project Path="tests/AgentService.Tests/AgentService.Tests.csproj" />
+    <Project Path="tests/DockerStack/DockerStack.csproj" />
+    <Project Path="tests/EndToEnd.Tests/EndToEnd.Tests.csproj" />
+    <Project Path="tests/ManagementServer.Tests/ManagementServer.Tests.csproj" />
+  </Folder>
+</Solution>

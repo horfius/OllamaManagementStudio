@@ -1,0 +1,169 @@
+@page "/users"
+@attribute [Authorize(Roles = AppClaims.AdminRole)]
+@rendermode InteractiveServer
+@inherits ActorPage
+@inject UserService Service
+@inject AgentDirectory Directory
+<PageTitle>Users – Ollama Management Studio</PageTitle>
+<div class="heading">
+    <h1>Users</h1>
+    @if (!_adding && _editing is null)
+    {
+        <button class="primary" @onclick="() => (_adding, _name, _password, _isAdmin) = (true, string.Empty, string.Empty, false)">Add user</button>
+    }
+</div>
+<Message Error="@Error" Notice="@Notice" />
+
+@if (_adding)
+{
+    <form class="panel narrow" @onsubmit="AddAsync">
+        <h2>Add user</h2>
+        <label>Username<input @bind="_name" required autocomplete="off" /></label>
+        <label>Initial password<input type="password" @bind="_password" required minlength="12" autocomplete="new-password" aria-describedby="initial" /></label>
+        <p class="hint" id="initial">At least 12 characters. They must change it when they first sign in.</p>
+        <label class="check"><input type="checkbox" @bind="_isAdmin" /> Administrator (full access)</label>
+        <div class="actions">
+            <button type="button" @onclick="() => _adding = false">Cancel</button>
+            <button class="primary" disabled="@Busy">Add user</button>
+        </div>
+    </form>
+}
+@if (_editing is { } user)
+{
+    <form class="panel" @onsubmit="SaveAsync">
+        <h2>Edit @user.UserName</h2>
+        <label class="check"><input type="checkbox" @bind="_isAdmin" /> Administrator (full access)</label>
+        <label class="check"><input type="checkbox" @bind="_isDisabled" /> Disabled (can't sign in, keys stop working)</label>
+        @if (!_isAdmin)
+        {
+            <h3>Agent access</h3>
+            @if (_grants.Count == 0)
+            {
+                <p class="empty">Join an agent first, then grant access to it here.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table>
+                        <thead><tr><th scope="col">Agent</th><th scope="col">Access</th><th scope="col">Models (* for all)</th></tr></thead>
+                        <tbody>
+                        @foreach (var g in _grants)
+                        {
+                            <tr>
+                                <td>@g.Name</td>
+                                <td>
+                                    <select @bind="g.Level" aria-label="@($"Access to {g.Name}")">
+                                        <option value="none">None</option>
+                                        <option value="use">Run models</option>
+                                        <option value="manage">Run and manage</option>
+                                    </select>
+                                </td>
+                                <td><input @bind="g.Models" disabled="@(g.Level == "none")" aria-label="@($"Models on {g.Name}")" placeholder="llama3.2:3b, qwen3:8b" /></td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        <label class="narrow">New password (optional)<input type="password" @bind="_password" minlength="12" autocomplete="new-password" /></label>
+        <div class="actions">
+            <button type="button" @onclick="() => _editing = null">Cancel</button>
+            <button class="primary" disabled="@Busy">Save</button>
+        </div>
+    </form>
+}
+
+<div class="scroll">
+    <table>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col" class="num">Agents</th><th scope="col">Last sign-in</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead>
+        <tbody>
+        @foreach (var u in _users)
+        {
+            <tr>
+                <td>@u.UserName</td>
+                <td>@(u.IsAdmin ? "Administrator" : "User")</td>
+                <td>@(u.IsDisabled ? "Disabled" : u.LockedUntil > DateTime.UtcNow ? "Locked" : "Active")</td>
+                <td class="num">@(u.IsAdmin ? "All" : u.Grants.Count.ToString())</td>
+                <td>@Format.Ago(u.LastSignInAt)</td>
+                <td>
+                    <button class="link" aria-label="@($"Edit {u.UserName}")" @onclick="() => EditAsync(u)">Edit</button>
+                    @if (u.Id != ActorId)
+                    {
+                        <button class="link danger-text" aria-label="@($"Delete {u.UserName}")" @onclick="() => DeleteAsync(u)">Delete</button>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>
+<Confirm @ref="_confirm" />
+@code {
+    private class GrantRow
+    {
+        public Guid AgentId { get; init; }
+        public string Name { get; init; } = "";
+        public string Level { get; set; } = "none";
+        public string Models { get; set; } = "*";
+    }
+
+    private List<User> _users = [];
+    private List<GrantRow> _grants = [];
+    private User? _editing;
+    private Confirm _confirm = null!;
+    private bool _adding, _isAdmin, _isDisabled;
+    private string _name = "", _password = "";
+
+    protected override async Task LoadAsync() => _users = await Service.ListAsync(ActorId);
+
+    private async Task AddAsync()
+    {
+        if (await RunAsync(async () => { await Service.CreateAsync(ActorId, _name, _password, _isAdmin); await LoadAsync(); }))
+        {
+            Notice = $"Added {_name}. {(_isAdmin ? "" : "Edit them to grant access to agents.")}";
+            _adding = false;
+        }
+        _password = "";
+    }
+
+    private Task EditAsync(User user) => RunAsync(async () =>
+    {
+        _adding = false;
+        (_isAdmin, _isDisabled, _password) = (user.IsAdmin, user.IsDisabled, "");
+        _grants = [.. (await Directory.ListAsync(ActorId)).Select(a =>
+        {
+            var grant = user.Grants.SingleOrDefault(g => g.AgentId == a.Agent.Id);
+            return new GrantRow
+            {
+                AgentId = a.Agent.Id, Name = a.Agent.Name,
+                Level = grant is null ? "none" : grant.CanManage ? "manage" : "use",
+                Models = grant is null ? "*" : string.Join(", ", grant.Models),
+            };
+        })];
+        _editing = user;
+    });
+
+    private async Task SaveAsync()
+    {
+        var user = _editing!;
+        if (await RunAsync(async () =>
+        {
+            var grants = _grants.Where(g => g.Level != "none").Select(g => new GrantInput(g.AgentId,
+                g.Models.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries), g.Level == "manage")).ToList();
+            await Service.UpdateAsync(ActorId, user.Id, _isAdmin, _isDisabled, grants, _password);
+            await LoadAsync();
+        }))
+        {
+            Notice = $"Saved {user.UserName}.";
+            _editing = null;
+        }
+        _password = "";
+    }
+
+    private async Task DeleteAsync(User user)
+    {
+        if (!await _confirm.AskAsync($"Delete user {user.UserName}?", "Their API keys will stop working. This can't be undone.", "Delete user")) return;
+        if (await RunAsync(async () => { await Service.DeleteAsync(ActorId, user.Id); await LoadAsync(); })) Notice = $"Deleted {user.UserName}.";
+    }
+}

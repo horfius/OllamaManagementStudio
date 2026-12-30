@@ -1,0 +1,55 @@
+@page "/setup"
+@layout PlainLayout
+@inject UserService Users
+@inject NavigationManager Navigation
+<PageTitle>Set up – Ollama Management Studio</PageTitle>
+<h1>Create the administrator</h1>
+@if (!Users.SetupRequired)
+{
+    <p>Setup is complete. <a href="/login">Sign in</a>.</p>
+}
+else
+{
+    <p>The one-time setup code is in the server log. It proves that you control this server.</p>
+    <Message Error="@_error" />
+    <EditForm Model="Input" FormName="setup" OnSubmit="SubmitAsync">
+        <label>Setup code<InputText @bind-Value="Input!.Code" autocomplete="one-time-code" required autofocus /></label>
+        <label>Username<InputText @bind-Value="Input.UserName" autocomplete="username" required /></label>
+        <label>Password<InputText @bind-Value="Input.Password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required aria-describedby="rule" /></label>
+        <p id="rule" class="hint">At least 12 characters.</p>
+        <label>Repeat password<InputText @bind-Value="Input.Repeat" type="password" autocomplete="new-password" required /></label>
+        <button class="primary">Create administrator</button>
+    </EditForm>
+}
+@code {
+    [CascadingParameter] private HttpContext Http { get; set; } = null!;
+    [SupplyParameterFromForm] private SetupModel? Input { get; set; }
+    private string? _error;
+
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task SubmitAsync()
+    {
+        try
+        {
+            if (Input!.Password != Input.Repeat) throw new UserErrorException("The passwords don't match.");
+            await Users.CreateFirstAdminAsync(Input.Code ?? "", Input.UserName ?? "", Input.Password ?? "");
+        }
+        catch (UserErrorException e)
+        {
+            _error = e.Message;
+            Input!.Password = Input.Repeat = null;
+            return;
+        }
+        await Http.SignInAsync((await Users.SignInAsync(Input.UserName, Input.Password))!);
+        Navigation.NavigateTo("/certificates");
+    }
+
+    private class SetupModel
+    {
+        public string? Code { get; set; }
+        public string? UserName { get; set; }
+        public string? Password { get; set; }
+        public string? Repeat { get; set; }
+    }
+}

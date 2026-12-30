@@ -1,0 +1,10 @@
+<dl>
+    <dt>Subject</dt><dd>@Info.Subject</dd>
+    <dt>Names</dt><dd>@string.Join(", ", Info.Names)</dd>
+    <dt>Issuer</dt><dd>@Info.Issuer</dd>
+    <dt>Expires</dt><dd>@Format.Date(Info.NotAfter)</dd>
+    <dt>Trust anchor SHA-256</dt><dd><code class="wrap">@Info.AnchorFingerprint</code></dd>
+</dl>
+@code {
+    [Parameter, EditorRequired] public CertificateInfo Info { get; set; } = null!;
+}

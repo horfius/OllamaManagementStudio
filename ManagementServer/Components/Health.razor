@@ -1,0 +1,6 @@
+<span class="health @Value.ToString().ToLowerInvariant()"><span aria-hidden="true">@Icon</span> @Label</span>
+@code {
+    [Parameter, EditorRequired] public AgentHealth Value { get; set; }
+    private string Icon => Value switch { AgentHealth.Online => "●", AgentHealth.NeedsAttention => "▲", AgentHealth.Offline => "○", _ => "◌" };
+    private string Label => Value == AgentHealth.NeedsAttention ? "Needs attention" : Value.ToString();
+}

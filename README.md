@@ -1,0 +1,106 @@
+# Ollama Management Studio
+
+Manage Ollama on many machines from one place, with accounts, API keys and TLS in front of port 11434.
+The reasoning behind the design is in [docs/DESIGN.md](docs/DESIGN.md).
+
+## Start the server
+
+With Docker, from this folder:
+
+```
+docker compose up -d --build server
+docker compose logs server
+```
+
+| Mount | Purpose |
+|---|---|
+| `/data` | Database, and its keys under `/data/secrets`. Required to keep anything |
+| `/certs` | Optional, can be read-only: `tls.crt` (with its chain) and `tls.key`, or `server.pfx` with an optional `server.pfx.password`. Changed files are picked up within a minute |
+
+Compose keeps these in `.data/db` and `.data/oms-certs` next to `compose.yaml` (git ignores `.data`); set `OMS_DATA` and `OMS_CERTS` to use other folders. The container runs as user 1654, so on Linux run `chown 1654:1654` on both folders. Without a certificate in `/certs`, upload one in the web UI.
+
+Without Docker, publish it and run it from the published folder (as root or a service account on Linux, because its data goes to `/var/lib/oms-server`):
+
+```
+dotnet publish ManagementServer -c Release -o publish/server
+cd publish/server
+dotnet ManagementServer.dll
+```
+
+Set `Server__DataDirectory` to keep the data somewhere else. Then:
+
+1. Open `https://<host>:7443`. The first start uses a temporary self-signed certificate; compare its fingerprint with the one in the server log.
+2. Enter the one-time setup code from the log and create the administrator.
+3. Under **Certificates**, upload the server's permanent certificate (PFX, or PEM with key). Include the chain.
+4. On the same page, connect Ultimate CA Manager so agents can get certificates.
+
+The server never answers plain HTTP.
+
+If you run the container read-only without compose, add `--tmpfs /tmp`. Docker Desktop shows all outside clients to the containers as one address, so request limits per address apply to everyone together there.
+
+## Prepare Ultimate CA Manager
+
+1. Under Enrollment > EST, turn EST on and set a username and password.
+2. Add a label, for example `ollama-agents`, that maps to the issuing CA you want.
+3. If the CA enforces unique subjects, turn that off for this CA. Agents renew with a new key under the same name.
+4. Enter the UCM address, label, username and password in the studio, with UCM's root certificate if this machine doesn't already trust it.
+
+## Join an agent
+
+With Docker, build the agent image on the machine (or push it to your own registry). It is based on the official Ollama image and includes Ollama:
+
+```
+docker build -f AgentService/Dockerfile -t ollama-management-studio/agent .
+```
+
+Then choose **Agents > Join agent**, enter the names applications will use, and run the command it shows. Models are kept in the volume `ollama`, as in Ollama's own instructions, so models you already have there are kept; stop the old Ollama container first. The container runs as root but without root's right to override file permissions, so if you mount a host folder instead, run `chown -R 0:0` on it. For an NVIDIA GPU add `--gpus all`; for AMD build with `--build-arg OLLAMA_TAG=<version>-rocm` and pass `/dev/kfd` and `/dev/dri`.
+
+Without Docker, publish the agent, run the join command in the published folder, and then start `AgentService`:
+
+```
+dotnet publish AgentService -c Release -o publish/agent
+```
+
+Outside Docker, block port 11434 from the network: Ollama has no authentication, so anyone who reaches it bypasses the agent. Inside the agent container only the agent can reach it.
+
+Run `join` under the account that will run the agent, because its data directory is private to that account.
+
+The agent gets its TLS certificate through the management server and never contacts the CA itself.
+
+## Models and the Ollama service
+
+**Start** on a model selects it, loads it and keeps it loaded, also after a restart. Starting another model replaces it, and **Stop** unloads it. Ollama still loads other permitted models on demand when an application asks for them.
+
+The agent checks Ollama every 10 seconds. If it is down, the agent starts it again, and the management server shows the reason it failed. `Ollama__HostMode` tells the agent how Ollama is run:
+
+| Mode | How the agent starts Ollama |
+|---|---|
+| `Process` (default, also in the container) | Runs `ollama serve` itself. An Ollama that is already running is used as it is |
+| `Systemd` | `ollama.service`; a non-root agent needs a polkit rule for that unit |
+| `WindowsService` | The service named in `Ollama__ServiceName` |
+| `External` | Not at all; it only reports the status |
+
+## Call an agent
+
+Create a key under **Account**. Most clients only need a base URL and that key:
+
+```
+curl https://gpu-box-1.lan:11443/v1/chat/completions -H "Authorization: Bearer $OMS_API_KEY" \
+  -H "Content-Type: application/json" -d '{"model":"llama3.2:3b","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+To keep the key away from the agent, exchange it for a 15-minute token that works on one agent:
+
+```
+curl -X POST https://studio.lan:7443/api/v1/token -H "Authorization: Bearer $OMS_API_KEY" \
+  -H "Content-Type: application/json" -d '{"agent":"gpu-box-1"}'
+```
+
+## Back up
+
+Back up the server's data directory (`/data` in Docker, `%ProgramData%\OllamaManagementStudio\server` on Windows, `/var/lib/oms-server` on Linux), and keep its `secrets` folder in a separate place. Without `secrets`, no password, API key or stored certificate can be used.
+On Windows, `secrets` is also tied to the Windows account that runs the server, so a backup can't be restored under another account.
+
+## Develop
+
+`dotnet test OllamaManagementStudio.slnx`. `tests/DockerStack/run.sh` tests both images together, with a throwaway CA. `dotnet run --project ManagementServer` uses the Development profile, which keeps its data in `ManagementServer/.data/` (ignored by git) rather than in the location above.

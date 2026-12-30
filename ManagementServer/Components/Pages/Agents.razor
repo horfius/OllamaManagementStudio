@@ -1,0 +1,63 @@
+@page "/agents"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits ActorPage
+@implements IDisposable
+@inject AgentDirectory Directory
+@inject AgentRegistry Registry
+<PageTitle>Agents – Ollama Management Studio</PageTitle>
+<div class="heading">
+    <h1>Agents</h1>
+    <AuthorizeView Roles="@AppClaims.AdminRole"><a class="button primary" href="/agents/join">Join agent</a></AuthorizeView>
+</div>
+<Message Error="@Error" />
+@if (!Loaded)
+{
+    <p class="empty">Loading agents…</p>
+}
+else if (_agents.Count == 0)
+{
+    <AuthorizeView Roles="@AppClaims.AdminRole">
+        <Authorized><p class="empty">No agents yet. Join a machine running Ollama to manage it here.</p></Authorized>
+        <NotAuthorized><p class="empty">You don't have access to any agents yet. Ask an administrator to grant it.</p></NotAuthorized>
+    </AuthorizeView>
+}
+else
+{
+    <p class="counts">@Count(AgentHealth.Online) online · @Count(AgentHealth.NeedsAttention) need attention · @Count(AgentHealth.Offline) offline@(Count(AgentHealth.Joining) is > 0 and var n ? $" · {n} joining" : "")</p>
+    <div class="scroll">
+        <table>
+            <thead><tr><th scope="col">Status</th><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Ollama</th><th scope="col" class="num">Models</th><th scope="col">Certificate expires</th><th scope="col">Last seen</th></tr></thead>
+            <tbody>
+            @foreach (var a in _agents.OrderBy(a => a.Health switch { AgentHealth.NeedsAttention => 0, AgentHealth.Offline => 1, AgentHealth.Joining => 2, _ => 3 }).ThenBy(a => a.Agent.Name))
+            {
+                <tr class="@(a.Health == AgentHealth.Offline ? "stale" : null)">
+                    <td><Health Value="a.Health" /></td>
+                    <td><a href="/agents/@a.Agent.Id">@a.Agent.Name</a></td>
+                    <td><code>@a.Agent.Url</code></td>
+                    <td>@(a.Status is null ? "–" : $"{a.Status.Ollama} {a.Status.OllamaVersion}")</td>
+                    <td class="num">@(a.Status?.Models.Count.ToString() ?? "–")</td>
+                    <td>@(a.Status?.CertificateExpiresAt is { } expires ? Format.Date(expires) : "None")</td>
+                    <td>@Format.Ago(a.LastSeen)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}
+@code {
+    private List<AgentView> _agents = [];
+    private Timer? _timer;
+
+    private int Count(AgentHealth health) => _agents.Count(a => a.Health == health);
+
+    protected override async Task LoadAsync() => _agents = await Directory.ListAsync(ActorId);
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        // Polling also notices agents that went silent, which raises no event
+        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () => { await RunAsync(LoadAsync); StateHasChanged(); }), null, 3000, 3000);
+    }
+
+    public void Dispose() => _timer?.Dispose();
+}
