@@ -121,7 +121,6 @@ public class AgentDirectory(
         db.Audit(actor.UserName, "agent.update", agent.Name);
         await db.SaveChangesAsync();
         if (changed && registry.Online(agentId) is { } live) await hub.Clients.Client(live.ConnectionId).RenewCertificate(names);
-        registry.Notify(agentId);
     }
 
     public async Task RequestRenewalAsync(Guid actorId, Guid agentId)
@@ -143,7 +142,6 @@ public class AgentDirectory(
         db.Audit(actor.UserName, "agent.remove", agent.Name);
         await db.SaveChangesAsync();
         registry.Connection(agentId)?.Abort();
-        registry.Notify(agentId);
     }
 
     /// <summary>Consumes a join token. The conditional update means only one of several racing requests can win.</summary>
@@ -181,7 +179,6 @@ public class AgentDirectory(
         await db.SaveChangesAsync();
         await transaction.CommitAsync();
         registry.Connection(agent.Id)?.Abort(); // a previous machine under this entry loses its place
-        registry.Notify(agent.Id);
         return new EnrollResponse(agent.Id, agent.Name, tokens.Issuer, agent.CertificateNames);
     }
 

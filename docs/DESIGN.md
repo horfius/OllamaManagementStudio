@@ -56,6 +56,8 @@ PBKDF2 is used rather than Argon2id because .NET has no built-in Argon2 and this
 | `models` | `POST /api/pull`, `DELETE /api/delete`; with access to all models also `create`, `copy`, `push`, `blobs` |
 | `control` | `GET /ollama/health`, `GET /ollama/service`, `GET /ollama/model`, `PUT /ollama/model`, `PUT /ollama/model/start`, `PUT /ollama/model/stop` |
 
+The two `PUT` routes that name a model take `{"model": "llama3.2:3b"}`. `start` without a body starts the model that is already selected. They answer 200 when done, 202 while the model is loading or unloading, 404 if nothing is selected or the model is not installed, and 409 if someone else changed the selection at the same moment. Errors are always `{"error": "..."}`.
+
 JSON bodies are parsed, rejected if they contain ambiguous duplicate keys, and re-serialized with the canonical model name before forwarding, so a restriction cannot be bypassed by a parser difference.
 
 ## Enrollment

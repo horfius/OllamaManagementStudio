@@ -1,5 +1,4 @@
 using System.Net;
-using AgentService.Models;
 using AgentService.Services;
 using AgentService.Services.Hosting;
 using AgentService.State;
@@ -185,7 +184,7 @@ public class OllamaTests
     [Fact]
     public Task The_control_api_checks_scope_and_model() => RunAsync(async agent =>
     {
-        static string Body(string name) => $$"""{"name":"{{name}}","libraryURL":"https://ollama.com/library/{{name}}","targetTag":"latest"}""";
+        static string Body(string name) => $$"""{"model":"{{name}}"}""";
         var token = agent.Server.CreateToken(Scopes.Control);
         var all = agent.Server.CreateToken(Scopes.Control, ["*"]);
         async Task<(HttpStatusCode Status, string Text)> CallAsync(HttpMethod method, string path, string caller, string? body = null)
@@ -199,15 +198,19 @@ public class OllamaTests
         await agent.AssertRefusedAsync(HttpStatusCode.NotFound, HttpMethod.Get, "/ollama/status", all);
 
         Assert.Equal(HttpStatusCode.NotFound, (await CallAsync(HttpMethod.Get, "/ollama/model", token)).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await CallAsync(HttpMethod.Put, "/ollama/model/start", token)).Status); // nothing selected
+        foreach (var nothingSelected in (string[])["start", "stop"]) await agent.AssertRefusedAsync(HttpStatusCode.NotFound, HttpMethod.Put, "/ollama/model/" + nothingSelected, token);
+        foreach (var invalid in (string[])["{}", "x", """{"model":"a b"}"""]) await agent.AssertRefusedAsync(HttpStatusCode.BadRequest, HttpMethod.Put, "/ollama/model/start", all, invalid);
+        await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Put, "/ollama/model/start", all, Body("allowed:cloud"));
         await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Put, "/ollama/model/start", token, Body("secret"));
         await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Put, "/ollama/model", token, Body("secret"));
-        Assert.Contains("MODEL_NOT_FOUND", (await CallAsync(HttpMethod.Put, "/ollama/model", all, Body("missing"))).Text);
+        await agent.AssertRefusedAsync(HttpStatusCode.NotFound, HttpMethod.Put, "/ollama/model", all, Body("missing"));
 
         Assert.Equal(HttpStatusCode.OK, (await CallAsync(HttpMethod.Put, "/ollama/model", token, Body("allowed"))).Status);
         Assert.Contains("\"status\":\"Stopped\"", (await CallAsync(HttpMethod.Get, "/ollama/model", token)).Text);
         Assert.Equal(HttpStatusCode.Accepted, (await CallAsync(HttpMethod.Put, "/ollama/model/start", token)).Status);
         await AgentFixture.Eventually(() => agent.Ollama.KeepsLoaded(Allowed));
+        // What GET returns can be sent back
+        Assert.True((await CallAsync(HttpMethod.Put, "/ollama/model/start", token, (await CallAsync(HttpMethod.Get, "/ollama/model", token)).Text)).Status is HttpStatusCode.OK or HttpStatusCode.Accepted);
 
         // Someone limited to one model may not stop, replace or see another one
         Assert.Equal(HttpStatusCode.Accepted, (await CallAsync(HttpMethod.Put, "/ollama/model/start", all, Body("secret"))).Status);
@@ -215,6 +218,10 @@ public class OllamaTests
         await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Put, "/ollama/model/stop", token);
         await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Put, "/ollama/model/start", token, Body("allowed"));
         await agent.AssertRefusedAsync(HttpStatusCode.Forbidden, HttpMethod.Get, "/ollama/model", token);
+
+        // The selection changed after the caller's access was checked
+        Assert.Null(agent.Get<OllamaLifecycleManagementService>().Select(Allowed, expected: Allowed, start: true));
+        Assert.Null(agent.Get<OllamaLifecycleManagementService>().Stop(Allowed));
 
         await CallAsync(HttpMethod.Put, "/ollama/model/stop", all);
         await AgentFixture.Eventually(() => agent.Ollama.Loaded.IsEmpty);
@@ -265,9 +272,11 @@ public class OllamaTests
                 await AgentFixture.Eventually(() => File.ReadAllLines(starts).Length >= 2);
                 Assert.Equal($"serve 1 {new Uri(agent.Ollama.Url).Authority}", File.ReadAllLines(starts)[0].Trim());
 
-                using var health = await agent.SendAsync(HttpMethod.Get, "/ollama/health", agent.Server.CreateToken(Scopes.Control));
+                using var health = await agent.SendAsync(HttpMethod.Get, "/ollama/health", agent.Server.CreateToken(Scopes.Control, ["*"]));
                 Assert.Equal(HttpStatusCode.ServiceUnavailable, health.StatusCode);
                 Assert.Contains("no space left", await health.Content.ReadAsStringAsync());
+                using var limited = await agent.SendAsync(HttpMethod.Get, "/ollama/service", agent.Server.CreateToken(Scopes.Control));
+                Assert.DoesNotContain("no space left", await limited.Content.ReadAsStringAsync());
 
                 await agent.Ollama.ResumeAsync();
                 await ReportedAsync(agent, s => s is { Ollama: OllamaState.Running, OllamaError: null, OllamaDownSince: null });
@@ -431,16 +440,22 @@ public class OllamaTests
         Assert.DoesNotContain('\u001b', tail);
     }
 
-    [Theory]
-    [InlineData("llama3:8b", "https://ollama.com/library/llama3")]
-    [InlineData("user/model:latest", "https://ollama.com/user/model")]
-    [InlineData("hf.co/user/model:q4", "https://hf.co/user/model")]
-    public void Model_details_can_be_derived_from_the_name(string reference, string url)
+    [Fact]
+    public async Task A_selection_stored_by_an_earlier_version_is_kept()
     {
-        var model = LLMModelInfo.FromReference(reference);
-        Assert.Equal(url, model.LibraryURL);
-        Assert.True(model.TryGetReference(out var back));
-        Assert.Equal(reference, back);
+        await using var ollama = await FakeOllama.StartAsync();
+        await using var server = await FakeServer.StartAsync();
+        var directory = Directory.CreateTempSubdirectory("oms-agent-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(directory, "current-model.json"),
+                """{"Model":{"Name":"allowed","Description":null,"LibraryURL":"https://ollama.com/library/allowed","TargetTag":"latest","MemoryUsage":0,"ContextSize":0,"InputTypes":0},"Wanted":true,"Unload":[]}""");
+            await using var app = await Program.CreateAsync(AgentFixture.Arguments(server, ollama, directory), AgentFixture.Timings);
+            await app.StartAsync();
+            await AgentFixture.Eventually(() => ollama.KeepsLoaded(Allowed));
+            await app.StopAsync();
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     [Fact]

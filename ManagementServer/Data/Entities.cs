@@ -82,7 +82,7 @@ public class AgentGrant
     public Agent? Agent { get; set; }
     /// <summary>Canonical model names, or ["*"].</summary>
     public required string[] Models { get; set; }
-    /// <summary>May pull and delete models and start or stop Ollama.</summary>
+    /// <summary>May pull, delete, start and stop models.</summary>
     public bool CanManage { get; set; }
 }
 

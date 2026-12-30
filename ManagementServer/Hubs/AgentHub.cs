@@ -48,7 +48,6 @@ public class AgentHub(
             live.LastPersisted = now;
             await PersistAsync(status, now);
         }
-        registry.Notify(AgentId);
     }
 
     public Task ReportCommand(CommandUpdate update)

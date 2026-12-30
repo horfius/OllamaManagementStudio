@@ -18,7 +18,7 @@ public class EstException(string message, HttpStatusCode? status = null) : Excep
     public HttpStatusCode? Status { get; } = status;
 }
 
-/// <summary>Minimal RFC 7030 client: cacerts, simpleenroll and simplereenroll.</summary>
+/// <summary>Minimal RFC 7030 client: cacerts and simpleenroll.</summary>
 public sealed class EstClient : IDisposable
 {
     private const int MaxPendingAttempts = 5;
@@ -26,7 +26,7 @@ public sealed class EstClient : IDisposable
     private readonly EstOptions _options;
     private readonly string _root;
 
-    public EstClient(EstOptions options, X509Certificate2? clientCertificate = null)
+    public EstClient(EstOptions options)
     {
         if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new EstException("The CA address must be an https:// URL.");
@@ -43,7 +43,6 @@ public sealed class EstClient : IDisposable
                 RemoteCertificateValidationCallback = (_, cert, chain, errors) => CertificateTrust.Validate(cert, chain, errors, anchors),
             },
         };
-        if (clientCertificate is not null) handler.SslOptions.ClientCertificates = [clientCertificate];
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
     }
 
@@ -53,19 +52,13 @@ public sealed class EstClient : IDisposable
         return ParseCertificates(await response.Content.ReadAsStringAsync(ct));
     }
 
-    /// <summary>First issuance, authenticated with the configured username and password.</summary>
-    public Task<X509Certificate2Collection> EnrollAsync(byte[] csr, CancellationToken ct = default) => EnrollAsync("simpleenroll", csr, true, ct);
-
-    /// <summary>Renewal, authenticated by the client certificate passed to the constructor.</summary>
-    public Task<X509Certificate2Collection> ReenrollAsync(byte[] csr, CancellationToken ct = default) => EnrollAsync("simplereenroll", csr, false, ct);
-
     /// <summary>
     /// Enrolls and returns the usable chain: the leaf for <paramref name="publicKey"/> first, then intermediates, no root.
     /// UCM returns only the leaf by default, so the rest comes from cacerts.
     /// </summary>
-    public async Task<X509Certificate2Collection> IssueChainAsync(byte[] csr, byte[] publicKey, bool renew, CancellationToken ct = default)
+    public async Task<X509Certificate2Collection> IssueChainAsync(byte[] csr, byte[] publicKey, CancellationToken ct = default)
     {
-        var issued = renew ? await ReenrollAsync(csr, ct) : await EnrollAsync(csr, ct);
+        var issued = await EnrollAsync(csr, ct);
         var leaf = issued.FirstOrDefault(c => c.PublicKey.ExportSubjectPublicKeyInfo().AsSpan().SequenceEqual(publicKey))
                    ?? throw new EstException("The CA returned a certificate for a different key.");
 
@@ -78,19 +71,19 @@ public sealed class EstClient : IDisposable
         return chain;
     }
 
-    private async Task<X509Certificate2Collection> EnrollAsync(string operation, byte[] csr, bool useBasic, CancellationToken ct)
+    private async Task<X509Certificate2Collection> EnrollAsync(byte[] csr, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
             using var response = await SendAsync(() =>
             {
-                var request = new HttpRequestMessage(HttpMethod.Post, _root + operation)
+                var request = new HttpRequestMessage(HttpMethod.Post, _root + "simpleenroll")
                 {
                     Content = new StringContent(Convert.ToBase64String(csr), Encoding.ASCII),
                 };
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/pkcs10");
                 request.Content.Headers.Add("Content-Transfer-Encoding", "base64");
-                if (useBasic && !string.IsNullOrEmpty(_options.Username))
+                if (!string.IsNullOrEmpty(_options.Username))
                     request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
                         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_options.Username}:{_options.Password}")));
                 return request;

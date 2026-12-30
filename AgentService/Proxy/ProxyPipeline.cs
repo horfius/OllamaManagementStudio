@@ -1,5 +1,6 @@
 using System.Threading.RateLimiting;
 using AgentService.Security;
+using AgentService.Services;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 
@@ -27,6 +28,10 @@ public static class ProxyPipeline
         catch (RequestRejectedException e) when (!context.Response.HasStarted)
         {
             await JsonError.WriteAsync(context, e.StatusCode, e.Message);
+        }
+        catch (OllamaException e) when (!context.Response.HasStarted)
+        {
+            await JsonError.WriteAsync(context, StatusCodes.Status503ServiceUnavailable, e.Message);
         }
         catch (BadHttpRequestException e) when (!context.Response.HasStarted)
         {

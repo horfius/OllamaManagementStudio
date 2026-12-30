@@ -80,7 +80,7 @@ check "Ollama is unreachable from another container" 1 $?
 echo "== Model start and stop"
 docker exec omst-agent /bin/bash -c 'cd /tmp && echo "FROM /work/tiny.gguf" > Modelfile && ollama create tiny -f Modelfile' >/dev/null 2>&1
 check "test model created" 0 $?
-model='{"name":"tiny","libraryURL":"https://ollama.com/library/tiny","targetTag":"latest"}'
+model='{"model":"tiny"}'
 check "restricted key cannot start a model" 403 "$(code -X PUT "$base/ollama/model/start" -H "$user" -H 'Content-Type: application/json' -d "$model")"
 started=$(code -m 90 -X PUT "$base/ollama/model/start" -H "$admin" -H "Content-Type: application/json" -d "$model")
 check "start accepted" yes "$([ "$started" = 200 ] || [ "$started" = 202 ] && echo yes || echo "$started")"

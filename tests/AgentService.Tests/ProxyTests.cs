@@ -139,7 +139,7 @@ public class ProxyTests(AgentFixture agent) : IClassFixture<AgentFixture>
         await agent.AssertRefusedAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, "/ollama/service", null);
         await agent.AssertRefusedAsync(HttpStatusCode.Unauthorized, HttpMethod.Get, "/unknown", null);
         using var status = await agent.SendAsync(HttpMethod.Get, "/ollama/service", Token(Scopes.Control));
-        Assert.Contains("\"status\":\"RUNNING\"", await status.Content.ReadAsStringAsync());
+        Assert.Contains("\"status\":\"Running\"", await status.Content.ReadAsStringAsync());
         using var health = await agent.SendAsync(HttpMethod.Get, "/healthz");
         Assert.Equal(HttpStatusCode.OK, health.StatusCode);
     }

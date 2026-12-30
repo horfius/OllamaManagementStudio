@@ -1,6 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Channels;
-using AgentService.Models;
 using AgentService.Server;
 using AgentService.State;
 using OllamaManagementStudio.Shared;
@@ -8,49 +8,18 @@ using OllamaManagementStudio.Shared;
 namespace AgentService.Services
 {
 
-
-    public interface IOllamaLifecycleManagement
-    {
-        public enum ServiceStatus
-        {
-            STOPPED = 0,
-            STARTING,
-            RUNNING,
-            STOPPING,
-            FAULTING
-        }
-
-        /// <summary>Loads the current model and keeps it loaded.</summary>
-        public ResultCode StartModel();
-
-        /// <summary>Unloads the current model.</summary>
-        public ResultCode StopModel();
-
-        public ResultCode GetServiceStatus(out ServiceStatus status, out string? error);
-
-        public ResultCode GetModelStatus(out ModelState status, out string? error);
-
-        public ResultCode GetCurrentModel(out LLMModelInfo modelInfo);
-
-        /// <summary>Selects a model. If the previous one is started, this one takes its place.</summary>
-        public ResultCode SetCurrentModel(LLMModelInfo modelInfo);
-    }
-
     /// <summary>
     /// Keeps the selected model the way the operator wants it. Ollama forgets loaded models when it restarts and
     /// changes their expiry with client requests, so the wish is stored here and compared with reality regularly.
     /// </summary>
-    public sealed class OllamaLifecycleManagementService : BackgroundService, IOllamaLifecycleManagement
+    public sealed class OllamaLifecycleManagementService : BackgroundService
     {
         private const string SelectionFile = "current-model.json";
         private static readonly TimeSpan UnloadPollInterval = TimeSpan.FromMilliseconds(250);
 
         /// <param name="Wanted">The model should be loaded.</param>
         /// <param name="Unload">Models that still have to be unloaded, kept here so that a restart does not lose them.</param>
-        private record Selection(LLMModelInfo? Model, bool Wanted, string[] Unload)
-        {
-            public string? Reference => Model is { } model && model.TryGetReference(out var reference) ? reference : null;
-        }
+        private record Selection(string? Reference, bool Wanted, string[] Unload);
 
         private record Status(ModelState State, string? Error = null);
 
@@ -99,88 +68,37 @@ namespace AgentService.Services
             lock (_lock) return _selection.Wanted && _selection.Reference == reference;
         }
 
-        #region IOllamaLifecycleManagement
-
-        public ResultCode StartModel()
+        /// <summary>Selects a model. It is loaded if <paramref name="start"/> is set, or if it replaces one that is.</summary>
+        /// <param name="expected">The selection the caller was allowed to replace.</param>
+        /// <returns>The new selection, or null if the current one is not the expected one.</returns>
+        public SelectedModel? Select(string reference, string? expected, bool start)
         {
             lock (_lock)
             {
-                if (_selection.Model is not { } model)
-                    return ResultCode.NO_VALUE_SET_FAILURE;
-
-                var code = Select(model, wanted: true, retryNow: true);
-                if (code.Failed())
-                    return code;
-
-                return _status.State == ModelState.Running ? ResultCode.MODEL_STARTUP_SUCCEEDED : ResultCode.MODEL_STARTUP_IN_PROGRESS;
+                if (_selection.Reference != expected) return null;
+                Select(reference, start || _selection.Wanted, retryNow: start);
+                return Selected;
             }
         }
 
-        public ResultCode StopModel()
+        /// <summary>Unloads the selected model without waiting for it.</summary>
+        /// <returns>The selection, or null if it is no longer the given model.</returns>
+        public SelectedModel? Stop(string reference)
         {
             lock (_lock)
             {
-                if (_selection.Reference is not { } reference)
-                    return ResultCode.NO_VALUE_SET_FAILURE;
-
-                if (_selection.Wanted && !Change(_selection with { Wanted = false, Unload = [.. _selection.Unload.Append(reference).Distinct()] }))
-                    return ResultCode.UPDATE_VALUE_FAILED_UNKNOWN;
-
-                return _status.State == ModelState.Stopped ? ResultCode.MODEL_STOP_SUCCEEDED : ResultCode.MODEL_STOP_IN_PROGRESS;
+                if (_selection.Reference != reference) return null;
+                if (_selection.Wanted) Change(_selection with { Wanted = false, Unload = [.. _selection.Unload.Append(reference).Distinct()] });
+                return Selected;
             }
         }
-
-        public ResultCode GetServiceStatus(out IOllamaLifecycleManagement.ServiceStatus status, out string? error)
-        {
-            var health = _watchdog.Current;
-            status = (IOllamaLifecycleManagement.ServiceStatus)health.State;
-            error = health.Error;
-            return ResultCode.GENERAL_SUCCESS;
-        }
-
-        public ResultCode GetModelStatus(out ModelState status, out string? error)
-        {
-            var selected = Selected;
-            status = selected?.State ?? ModelState.Stopped;
-            error = selected?.Error;
-            return selected is null ? ResultCode.NO_VALUE_SET_FAILURE : ResultCode.GENERAL_SUCCESS;
-        }
-
-        public ResultCode GetCurrentModel(out LLMModelInfo modelInfo)
-        {
-            lock (_lock)
-            {
-                modelInfo = _selection.Model ?? default;
-                return _selection.Model is null ? ResultCode.NO_VALUE_SET_FAILURE : ResultCode.GENERAL_SUCCESS;
-            }
-        }
-
-        public ResultCode SetCurrentModel(LLMModelInfo modelInfo)
-        {
-            var validationCode = modelInfo.Validate();
-            if (validationCode.Failed())
-                return validationCode;
-
-            modelInfo.TryGetReference(out var reference);
-            if (!IsInstalledAsync(reference, CancellationToken.None).GetAwaiter().GetResult())
-                return ResultCode.MODEL_STARTUP_FAILED_MODEL_NOT_FOUND;
-
-            lock (_lock) return Select(modelInfo, _selection.Wanted, retryNow: false);
-        }
-
-        #endregion
 
         /// <summary>Selects a model, loads it and waits for the result.</summary>
         /// <exception cref="OllamaException">The model could not be loaded. The agent goes on trying.</exception>
         public async Task StartModelAsync(string reference, CancellationToken ct)
         {
             if (!await IsInstalledAsync(reference, ct)) throw new OllamaException($"The model {reference} is not installed on this agent.");
-            lock (_lock)
-            {
-                // Keeps the details if an application has provided them for the same model
-                var model = _selection.Reference == reference ? _selection.Model!.Value : LLMModelInfo.FromReference(reference);
-                if (Select(model, wanted: true, retryNow: true).Failed()) throw new OllamaException("The agent could not save the selection. Check its data directory.");
-            }
+            lock (_lock) Select(reference, wanted: true, retryNow: true);
 
             await WaitUntilAsync(() =>
             {
@@ -196,8 +114,7 @@ namespace AgentService.Services
             lock (_lock)
             {
                 var wanted = _selection.Wanted && _selection.Reference != reference;
-                if (!Change(_selection with { Wanted = wanted, Unload = [.. _selection.Unload.Append(reference).Distinct()] }))
-                    throw new OllamaException("The agent could not save the change. Check its data directory.");
+                Change(_selection with { Wanted = wanted, Unload = [.. _selection.Unload.Append(reference).Distinct()] });
             }
 
             await WaitUntilAsync(() => !_selection.Unload.Contains(reference) || !_watchdog.IsUp, ct);
@@ -210,7 +127,7 @@ namespace AgentService.Services
         {
             lock (_lock)
             {
-                if (_selection.Wanted && _selection.Reference == reference) StopModel();
+                if (_selection.Wanted) Stop(reference);
             }
         }
 
@@ -231,9 +148,8 @@ namespace AgentService.Services
             }
         }
 
-        private ResultCode Select(LLMModelInfo model, bool wanted, bool retryNow)
+        private void Select(string reference, bool wanted, bool retryNow)
         {
-            model.TryGetReference(out var reference);
             var replaced = _selection.Reference;
             var unload = _selection.Unload.Except([reference]);
             if (_selection.Wanted && replaced is not null && replaced != reference) unload = unload.Append(replaced).Distinct();
@@ -241,16 +157,17 @@ namespace AgentService.Services
             // Nothing changes for a model that is running
             if (wanted && _selection.Wanted && replaced == reference && _status.State == ModelState.Running)
                 retryNow = false;
-            return Change(new Selection(model, wanted, [.. unload]), retryNow) ? ResultCode.GENERAL_SUCCESS : ResultCode.UPDATE_VALUE_FAILED_UNKNOWN;
+            Change(new Selection(reference, wanted, [.. unload]), retryNow);
         }
 
         /// <summary>Stores a new selection and interrupts whatever was being done for the old one.</summary>
-        private bool Change(Selection next, bool retryNow = false)
+        /// <exception cref="OllamaException">It could not be stored; nothing has changed.</exception>
+        private void Change(Selection next, bool retryNow = false)
         {
             lock (_lock)
             {
                 var previous = _selection;
-                if (!Save(next)) return false;
+                if (!Save(next)) throw new OllamaException("The agent could not save the selected model. Check its data directory.");
 
                 var same = previous.Reference == next.Reference && previous.Wanted == next.Wanted && previous.Unload.SequenceEqual(next.Unload);
                 if (!same || retryNow)
@@ -263,7 +180,6 @@ namespace AgentService.Services
                     Pulse();
                     Check();
                 }
-                return true;
             }
         }
 
@@ -283,10 +199,19 @@ namespace AgentService.Services
         {
             try
             {
-                if (_store.Read(SelectionFile) is { } json && JsonSerializer.Deserialize<Selection>(json) is { Unload: not null } selection) return selection;
+                if (_store.Read(SelectionFile) is { } json && JsonSerializer.Deserialize<Selection>(json) is { Unload: not null } selection)
+                    return selection.Reference is null ? selection with { Reference = FromOldFormat(json) } : selection;
             }
             catch (JsonException e) { _logger.LogError("The stored model selection cannot be read: {Reason}", e.Message); }
             return new Selection(null, false, []);
+        }
+
+        /// <summary>Versions before 0.2 stored the name and tag separately.</summary>
+        private static string? FromOldFormat(string json)
+        {
+            if (JsonNode.Parse(json)?["Model"] is not JsonObject model) return null;
+            var tag = (string?)model["TargetTag"];
+            return ModelName.TryNormalize(tag?.Contains(':') == true ? tag : $"{(string?)model["Name"]}:{tag}", out var reference) ? reference : null;
         }
 
         private void Check() => _trigger.Writer.TryWrite(true);
@@ -398,7 +323,7 @@ namespace AgentService.Services
             loaded.FirstOrDefault(m => ModelName.TryNormalize(m.Name, out var name) && name == reference);
 
         /// <summary>True as well when Ollama cannot be asked. Loading reports the problem then.</summary>
-        private async Task<bool> IsInstalledAsync(string reference, CancellationToken ct)
+        public async Task<bool> IsInstalledAsync(string reference, CancellationToken ct)
         {
             if (!_watchdog.IsUp) return true;
             try { return (await _models.ListAsync(ct)).Any(m => ModelName.TryNormalize(m.Name, out var name) && name == reference); }

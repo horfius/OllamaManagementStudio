@@ -229,13 +229,4 @@ public class ServerLinkTests
         arguments[4] = "wrong";
         Assert.Equal(1, await Program.Main(arguments));
     });
-
-    [Fact]
-    public void Result_codes_can_be_stripped_of_their_flags()
-    {
-        Assert.Equal(1000u, ResultCode.VALIDATION_SUCCEEDED.WithoutSuccess());
-        Assert.Equal(1003u, ResultCode.VALIDATION_TAG_FAILED.WithoutUserError());
-        Assert.Equal(10001u, ResultCode.UPDATE_VALUE_FAILED_UNKNOWN.WithoutUserError());
-        Assert.Equal(10001u, ResultCode.UPDATE_VALUE_FAILED_UNKNOWN.WithoutSuccess());
-    }
 }

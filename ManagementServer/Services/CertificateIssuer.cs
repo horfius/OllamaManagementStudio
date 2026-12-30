@@ -70,7 +70,7 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
             var publicKey = ValidateRequest(csr, agent.CertificateNames);
             var options = await LoadOptionsAsync() ?? throw new UserErrorException("No certificate authority is configured on the management server.");
             using var client = new EstClient(options);
-            var chain = await client.IssueChainAsync(csr, publicKey, renew: false);
+            var chain = await client.IssueChainAsync(csr, publicKey);
             db.Audit(agent.Name, "agent.certificate", chain[0].SerialNumber);
             await db.SaveChangesAsync();
             return new(string.Join('\n', chain.Select(c => c.ExportCertificatePem())), null);

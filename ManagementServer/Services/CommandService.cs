@@ -35,7 +35,6 @@ public class CommandService(IDbContextFactory<AppDbContext> factory, AgentRegist
         db.Audit(actor.UserName, $"command.{type}", $"{agentName}: {canonical}");
         await db.SaveChangesAsync();
         await hub.Clients.Client(live.ConnectionId).ExecuteCommand(new AgentCommand(command.Id, type, canonical));
-        registry.Notify(agentId);
         return command.Id;
     }
 
@@ -107,6 +106,5 @@ public class CommandService(IDbContextFactory<AppDbContext> factory, AgentRegist
             registry.Progress.TryRemove(update.Id, out _);
         }
         else registry.Progress[update.Id] = update;
-        registry.Notify(agentId);
     }
 }

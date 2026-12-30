@@ -14,15 +14,13 @@ public class LiveAgent(string connectionId, Action abort)
     public ConcurrentDictionary<Guid, bool> Commands { get; } = new();
 }
 
-/// <summary>In-memory view of connected agents and running commands. Pages subscribe to <see cref="Changed"/>.</summary>
+/// <summary>In-memory view of connected agents and running commands. Pages poll it.</summary>
 public class AgentRegistry
 {
     public static readonly TimeSpan OfflineAfter = TimeSpan.FromSeconds(45);
 
     private readonly ConcurrentDictionary<Guid, LiveAgent> _agents = new();
     public ConcurrentDictionary<Guid, CommandUpdate> Progress { get; } = new();
-
-    public event Action<Guid>? Changed;
 
     /// <summary>The agent if it is connected and still reporting.</summary>
     public LiveAgent? Online(Guid agentId) =>
@@ -42,8 +40,5 @@ public class AgentRegistry
         // A newer connection may already have replaced this one
         if (_agents.TryGetValue(agentId, out var agent) && agent.ConnectionId == connectionId)
             _agents.TryRemove(new KeyValuePair<Guid, LiveAgent>(agentId, agent));
-        Notify(agentId);
     }
-
-    public void Notify(Guid agentId) => Changed?.Invoke(agentId);
 }

@@ -164,7 +164,6 @@ namespace AgentService
             services.AddSingleton<OllamaWatchdog>();
             services.AddHostedService(s => s.GetRequiredService<OllamaWatchdog>());
             services.AddSingleton<OllamaLifecycleManagementService>();
-            services.AddSingleton<IOllamaLifecycleManagement>(s => s.GetRequiredService<OllamaLifecycleManagementService>());
             services.AddHostedService(s => s.GetRequiredService<OllamaLifecycleManagementService>());
 
             services.AddSingleton<AgentHubConnection>();
@@ -194,9 +193,6 @@ namespace AgentService
             services.AddSingleton(s => ActivatorUtilities.CreateInstance<OllamaProxy>(s, ollamaAddress));
             services.AddPerKeyConcurrencyLimit(options.MaxConcurrentRequestsPerKey);
 
-            services.AddControllers().AddApplicationPart(typeof(Program).Assembly); // tests start it from another assembly
-            // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-            services.AddOpenApi();
         }
 
         private static void ConfigureKestrel(WebApplicationBuilder builder, AgentOptions options)
@@ -233,10 +229,8 @@ namespace AgentService
             app.UseRateLimiter();
 
             app.MapGet("/healthz", () => Results.Ok()).AllowAnonymous();
-            app.MapControllers();
+            app.MapControlApi();
             app.Services.GetRequiredService<OllamaProxy>().Map(app);
-            if (app.Environment.IsDevelopment())
-                app.MapOpenApi().RequireAuthorization(Scopes.Control);
 
             // Also catches known paths with another method, which would otherwise be 405
             app.Map("/{**path}", (HttpContext context) => JsonError.WriteAsync(context, StatusCodes.Status404NotFound, "Not found."))
