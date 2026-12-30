@@ -20,8 +20,16 @@ public static class CommandLine
             using var process = Process.Start(start)!;
             var output = process.StandardOutput.ReadToEndAsync(limit.Token);
             var error = process.StandardError.ReadToEndAsync(limit.Token);
-            await process.WaitForExitAsync(limit.Token);
-            return (process.ExitCode, await output + await error);
+            try
+            {
+                await process.WaitForExitAsync(limit.Token);
+                return (process.ExitCode, await output + await error);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true); // or it would stay behind
+                throw;
+            }
         }
         catch (Win32Exception)
         {

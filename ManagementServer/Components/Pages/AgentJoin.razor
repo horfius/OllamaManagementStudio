@@ -3,7 +3,6 @@
 @attribute [Authorize(Roles = AppClaims.AdminRole)]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inherits ActorPage
-@implements IDisposable
 @inject AgentDirectory Directory
 @inject ServerCertificateService Certificate
 @inject NavigationManager Navigation
@@ -75,7 +74,6 @@ else if (_token is not null)
     private Guid _agentId;
     private DateTime _expires, _started;
     private AgentView? _view;
-    private Timer? _timer;
 
     private bool Connected => _view is { Health: AgentHealth.Online or AgentHealth.NeedsAttention } && _view.Agent.JoinedAt >= _started;
     private static string Step(bool? done) => done == true ? "done" : "waiting";
@@ -112,12 +110,6 @@ else if (_token is not null)
     private void Begin(Guid id, string token)
     {
         (_agentId, _token, _started, _expires) = (id, token, DateTime.UtcNow, DateTime.UtcNow + AgentDirectory.JoinTokenLifetime);
-        _timer = new Timer(_ => InvokeAsync(async () =>
-        {
-            if (!await RunAsync(async () => _view = await Directory.GetAsync(ActorId, id))) _timer?.Dispose();
-            StateHasChanged();
-        }), null, 1000, 2000);
+        _ = PollAsync(TimeSpan.FromSeconds(2), async () => _view = await Directory.GetAsync(ActorId, id));
     }
-
-    public void Dispose() => _timer?.Dispose();
 }

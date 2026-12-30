@@ -1,6 +1,4 @@
-using System.Runtime.Versioning;
-using System.Security.AccessControl;
-using System.Security.Principal;
+using OllamaManagementStudio.Shared;
 using System.Text;
 using System.Text.Json;
 
@@ -44,13 +42,7 @@ public sealed class AgentStore
     public AgentStore(string directory)
     {
         _directory = directory;
-        if (OperatingSystem.IsWindows()) RestrictWindows(directory);
-        else
-        {
-            const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-            Directory.CreateDirectory(directory, ownerOnly);
-            File.SetUnixFileMode(directory, ownerOnly);
-        }
+        PrivateDirectory.Create(directory, "Agent:DataDirectory");
         if (Read(StateFile) is { } json) _state = JsonSerializer.Deserialize<AgentState>(json);
     }
 
@@ -102,38 +94,4 @@ public sealed class AgentStore
     }
 
     public void Delete(string name) => File.Delete(Path.Combine(_directory, name));
-
-    [SupportedOSPlatform("windows")]
-    private static void RestrictWindows(string path)
-    {
-        using var identity = WindowsIdentity.GetCurrent();
-        SecurityIdentifier[] trusted =
-        [
-            identity.User!,
-            new(WellKnownSidType.LocalSystemSid, null),
-            new(WellKnownSidType.BuiltinAdministratorsSid, null),
-        ];
-
-        var directory = new DirectoryInfo(path);
-        if (directory.Exists)
-        {
-            // Any user may create folders in ProgramData, and an owner can always change the permissions back
-            var owner = directory.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
-            if (!trusted.Contains(owner))
-                throw new UnauthorizedAccessException($"{path} belongs to another user. Delete it or choose another Agent:DataDirectory.");
-        }
-
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var sid in trusted)
-            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-
-        if (directory.Exists) directory.SetAccessControl(security);
-        else
-        {
-            directory.Parent?.Create();
-            directory.Create(security);
-        }
-    }
 }

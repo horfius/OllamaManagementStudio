@@ -50,11 +50,10 @@ public class CommandService(IDbContextFactory<AppDbContext> factory, AgentRegist
     public async Task<List<Command>> RecentAsync(Guid actorId, Guid agentId)
     {
         await using var db = await factory.CreateDbContextAsync();
-        await db.RequireManagerAsync(actorId, agentId, null);
+        var actor = await db.RequireManagerAsync(actorId, agentId, null);
         var since = DateTime.UtcNow.AddDays(-1);
         var commands = await db.Commands.AsNoTracking().Where(c => c.AgentId == agentId && (c.CreatedAt > since || Active.Contains(c.State)))
             .OrderByDescending(c => c.CreatedAt).Take(100).ToListAsync();
-        var actor = await db.RequireUserAsync(actorId);
         var grant = await db.Grants.FindAsync(actorId, agentId);
         return [.. commands.Where(c => actor.IsAdmin || (c.Model is not null && ModelName.IsAllowed(c.Model, grant!.Models))).Take(20)];
     }

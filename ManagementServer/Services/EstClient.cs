@@ -4,15 +4,15 @@ using System.Net.Security;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using OllamaManagementStudio.Shared;
 
-namespace OllamaManagementStudio.Shared;
+namespace ManagementServer.Services;
 
 /// <param name="BaseUrl">For example https://ucm.example.lan:8443</param>
 /// <param name="Label">UCM maps each EST label to one issuing CA. Empty uses the default EST CA.</param>
 /// <param name="TrustPem">Anchors for the CA's own HTTPS certificate. Empty uses the OS trust store.</param>
 public record EstOptions(string BaseUrl, string? Label, string? Username, string? Password, string? TrustPem);
 
-// The agent recognizes "holding the request for approval" and "The CA answered NNN:" in these messages; keep that wording
 public class EstException(string message, HttpStatusCode? status = null) : Exception(message)
 {
     public HttpStatusCode? Status { get; } = status;

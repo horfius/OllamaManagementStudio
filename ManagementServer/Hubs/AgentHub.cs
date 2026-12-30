@@ -59,7 +59,7 @@ public class AgentHub(
     public Task<CertificateIssueResponse> RequestCertificate(CertificateIssueRequest request)
     {
         Live();
-        return issuer.IssueAsync(AgentId, request.Csr ?? "");
+        return issuer.IssueAsync(AgentId, request.Csr ?? "", Context.ConnectionAborted);
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

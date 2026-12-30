@@ -14,9 +14,9 @@ public class SettingsService(IDbContextFactory<AppDbContext> factory, IDataProte
         return (await db.Settings.FindAsync(key))?.Value;
     }
 
-    public async Task SetAsync(string key, string? value)
+    /// <summary>Saved together with everything else in <paramref name="db"/>.</summary>
+    public async Task StageAsync(AppDbContext db, string key, string? value)
     {
-        await using var db = await factory.CreateDbContextAsync();
         var setting = await db.Settings.FindAsync(key);
         if (value is null)
         {
@@ -24,10 +24,9 @@ public class SettingsService(IDbContextFactory<AppDbContext> factory, IDataProte
         }
         else if (setting is null) db.Settings.Add(new Setting { Key = key, Value = value });
         else setting.Value = value;
-        await db.SaveChangesAsync();
     }
 
     public async Task<string?> GetSecretAsync(string key) => await GetAsync(key) is { } value ? _protector.Unprotect(value) : null;
 
-    public Task SetSecretAsync(string key, string? value) => SetAsync(key, value is null ? null : _protector.Protect(value));
+    public Task StageSecretAsync(AppDbContext db, string key, string? value) => StageAsync(db, key, value is null ? null : _protector.Protect(value));
 }

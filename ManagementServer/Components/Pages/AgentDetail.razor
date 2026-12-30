@@ -2,7 +2,6 @@
 @attribute [Authorize]
 @rendermode InteractiveServer
 @inherits ActorPage
-@implements IDisposable
 @inject AgentDirectory Directory
 @inject AgentRegistry Registry
 @inject CommandService Commands
@@ -157,7 +156,6 @@
     private List<Command> _commands = [];
     private readonly HashSet<Guid> _dismissed = [];
     private Confirm _confirm = null!;
-    private Timer? _timer;
     private string _model = "", _names = "";
     private int _port;
 
@@ -190,21 +188,7 @@
 
     protected override void OnAfterRender(bool firstRender)
     {
-        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () =>
-        {
-            // Quiet refresh: must not clear a message the user is reading
-            try
-            {
-                await RequireSessionAsync();
-                await RefreshAsync();
-            }
-            catch (Exception e) when (e is AccessDeniedException or UserErrorException)
-            {
-                _view = null;
-                _timer?.Dispose();
-            }
-            StateHasChanged();
-        }), null, 1000, 1000);
+        if (firstRender) _ = PollAsync(TimeSpan.FromSeconds(1), RefreshAsync, () => _view = null);
     }
 
     private Task PullAsync() => RunAsync(async () =>
@@ -254,6 +238,4 @@
             "The management server will stop managing this agent. Ollama and its models stay on the machine. To manage it again, you'll need to join it again. Its certificate stays valid until it expires; if the machine is no longer trusted, revoke it in your CA.", "Remove agent")) return;
         if (await RunAsync(() => Directory.RemoveAsync(ActorId, Id))) Navigation.NavigateTo("/agents");
     }
-
-    public void Dispose() => _timer?.Dispose();
 }

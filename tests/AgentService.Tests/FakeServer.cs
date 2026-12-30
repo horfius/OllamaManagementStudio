@@ -186,8 +186,7 @@ public class FakeHub(FakeServer server) : Hub<IAgentClient>, IAgentHub
         var csr = Convert.FromBase64String(request.Csr);
         if (server.CaStatus is not { } status) return Task.FromResult(new CertificateIssueResponse(server.Issue(csr).ExportCertificatePem(), null));
         server.SigningRequests.Enqueue(csr);
-        // The messages of Shared's EstException, as the real server passes them on
-        return Task.FromResult(new CertificateIssueResponse(null, status == 202 ? "The CA is holding the request for approval." : $"The CA answered {status}: refused"));
+        return Task.FromResult(new CertificateIssueResponse(null, status == 202 ? "The CA is holding the request for approval." : $"The CA answered {status}: refused", status));
     }
 
     private void RequireHello()

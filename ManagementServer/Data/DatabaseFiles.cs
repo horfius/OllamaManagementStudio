@@ -46,7 +46,7 @@ public partial class DatabaseFiles(ServerOptions options)
     /// <summary>Copies the database as it is at this moment, also while the server writes to it. Copying the file would not do that.</summary>
     public async Task<BackupFile> CreateAsync(BackupKind kind)
     {
-        SecretStore.CreatePrivateDirectory(options.BackupPath);
+        PrivateDirectory.Create(options.BackupPath, "Server:BackupDirectory");
         var now = DateTime.UtcNow;
         var name = $"studio-{now.ToString(TimeFormat, CultureInfo.InvariantCulture)}-{kind.ToString().ToLowerInvariant()}.db";
         var path = Path.Combine(options.BackupPath, name);

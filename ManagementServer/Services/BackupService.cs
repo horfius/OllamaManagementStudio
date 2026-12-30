@@ -38,8 +38,8 @@ public class BackupService(DatabaseFiles files, SettingsService settings, IDbCon
         if (value.EveryHours is < 1 or > 24 * 31) throw new UserErrorException("Choose an interval between an hour and a month.");
         await using var db = await factory.CreateDbContextAsync();
         var actor = await db.RequireAdminAsync(actorId);
-        await settings.SetAsync("backup.keep", value.Keep.ToString());
-        await settings.SetAsync("backup.hours", (value.EveryHours ?? 0).ToString());
+        await settings.StageAsync(db, "backup.keep", value.Keep.ToString());
+        await settings.StageAsync(db, "backup.hours", (value.EveryHours ?? 0).ToString());
         db.Audit(actor.UserName, "backup.settings", $"{(value.EveryHours is { } h ? $"every {h} h" : "off")}, keep {value.Keep}");
         await db.SaveChangesAsync();
         await _running.WaitAsync(); // a copy being made must not be taken for an unfinished one

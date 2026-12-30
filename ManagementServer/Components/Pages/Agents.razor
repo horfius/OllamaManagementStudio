@@ -2,7 +2,6 @@
 @attribute [Authorize]
 @rendermode InteractiveServer
 @inherits ActorPage
-@implements IDisposable
 @inject AgentDirectory Directory
 <PageTitle>Agents – Ollama Management Studio</PageTitle>
 <div class="heading">
@@ -46,7 +45,6 @@ else
 }
 @code {
     private List<AgentView> _agents = [];
-    private Timer? _timer;
 
     private int Count(AgentHealth health) => _agents.Count(a => a.Health == health);
 
@@ -55,8 +53,6 @@ else
     protected override void OnAfterRender(bool firstRender)
     {
         // Polling also notices agents that went silent, which raises no event
-        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () => { await RunAsync(LoadAsync); StateHasChanged(); }), null, 3000, 3000);
+        if (firstRender) _ = PollAsync(TimeSpan.FromSeconds(3), LoadAsync, () => _agents = []);
     }
-
-    public void Dispose() => _timer?.Dispose();
 }

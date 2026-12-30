@@ -656,6 +656,38 @@ public class RecoveryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Signing_keys_are_replaced_without_a_gap()
+    {
+        var tokens = _server.Get<TokenService>();
+        var agent = new Agent { Id = Guid.NewGuid(), Name = "a", CertificateNames = [], PublicKey = [1] };
+        string UsedKey() => new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(tokens.CreateHubToken(agent)).Kid;
+        string[] Published() => [.. System.Text.Json.JsonSerializer.SerializeToElement(tokens.Jwks()).GetProperty("keys").EnumerateArray().Select(k => k.GetProperty("kid").GetString()!)];
+        async Task AgeAsync(double days)
+        {
+            await using var db = _server.Db();
+            foreach (var key in await db.SigningKeys.ToListAsync()) key.ActivatesAt -= TimeSpan.FromDays(days);
+            await db.SaveChangesAsync();
+            await tokens.RefreshKeysAsync();
+        }
+
+        var first = Assert.Single(Published());
+        await AgeAsync(88);
+        Assert.Equal([first], Published());
+
+        await AgeAsync(1.5); // the next key is published a day before it is used
+        Assert.Equal(2, Published().Length);
+        Assert.Equal(first, UsedKey());
+        var second = Published().Single(k => k != first);
+
+        await AgeAsync(1.1); // in use, while tokens signed with the first are still valid
+        Assert.Equal(second, UsedKey());
+        Assert.Contains(first, Published());
+
+        await AgeAsync(1.1);
+        Assert.Equal([second], Published());
+    }
+
+    [Fact]
     public async Task Keys_keep_working_while_the_database_cannot_be_written()
     {
         var agent = await _server.JoinAsync();

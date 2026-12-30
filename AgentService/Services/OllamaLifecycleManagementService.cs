@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Threading.Channels;
 using AgentService.Server;
 using AgentService.State;
 using OllamaManagementStudio.Shared;
@@ -29,7 +28,7 @@ namespace AgentService.Services
         private readonly OllamaTimings _timings;
         private readonly StatusSignal _signal;
         private readonly ILogger<OllamaLifecycleManagementService> _logger;
-        private readonly Channel<bool> _trigger = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+        private readonly Signal _trigger = new();
 
         // Guards everything below
         private readonly Lock _lock = new();
@@ -214,7 +213,7 @@ namespace AgentService.Services
             return ModelName.TryNormalize(tag?.Contains(':') == true ? tag : $"{(string?)model["Name"]}:{tag}", out var reference) ? reference : null;
         }
 
-        private void Check() => _trigger.Writer.TryWrite(true);
+        private void Check() => _trigger.Notify();
 
         protected override async Task ExecuteAsync(CancellationToken ct)
         {
@@ -238,10 +237,7 @@ namespace AgentService.Services
                     work.Dispose();
                 }
 
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                limit.CancelAfter(wait);
-                try { await _trigger.Reader.ReadAsync(limit.Token); }
-                catch (OperationCanceledException) { }
+                await _trigger.WaitAsync(wait, ct);
             }
         }
 
@@ -274,12 +270,13 @@ namespace AgentService.Services
             var loaded = Find(await _models.ListLoadedAsync(ct), wanted);
             if (loaded is not { StaysLoaded: true })
             {
-                var untilAttempt = _nextAttempt - DateTime.UtcNow;
-                if (loaded is null && untilAttempt > TimeSpan.Zero)
+                var pause = TimeSpan.Zero;
+                Update(work, () =>
                 {
-                    Set(work, new Status(ModelState.Faulting, _loadError));
-                    return untilAttempt < _timings.ModelCheckInterval ? untilAttempt : _timings.ModelCheckInterval;
-                }
+                    pause = _nextAttempt - DateTime.UtcNow;
+                    if (loaded is null && pause > TimeSpan.Zero) _status = new Status(ModelState.Faulting, _loadError);
+                });
+                if (loaded is null && pause > TimeSpan.Zero) return Shorter(pause, _timings.ModelCheckInterval);
                 if (loaded is null) Set(work, new Status(ModelState.Starting));
                 try
                 {
@@ -291,11 +288,12 @@ namespace AgentService.Services
                     _logger.LogWarning("Could not load {Model}: {Reason}", wanted, e.Message);
                     Update(work, () =>
                     {
-                        _nextAttempt = DateTime.UtcNow + _timings.PauseAfter(++_failures);
+                        pause = _timings.PauseAfter(++_failures);
+                        _nextAttempt = DateTime.UtcNow + pause;
                         _loadError = $"{e.Message}\nThe agent tries to load it again at {_nextAttempt:HH:mm:ss} UTC.";
                         _status = new Status(ModelState.Faulting, _loadError);
                     });
-                    return _timings.PauseAfter(_failures);
+                    return Shorter(pause, _timings.ModelCheckInterval); // it could be loaded by a client in the meantime
                 }
             }
             Update(work, () =>
@@ -305,6 +303,8 @@ namespace AgentService.Services
             });
             return _timings.ModelCheckInterval;
         }
+
+        private static TimeSpan Shorter(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
         private async Task UnloadAsync(string reference, CancellationToken ct)
         {

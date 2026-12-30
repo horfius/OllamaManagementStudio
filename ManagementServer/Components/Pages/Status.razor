@@ -2,7 +2,6 @@
 @attribute [Authorize(Roles = AppClaims.AdminRole)]
 @rendermode InteractiveServer
 @inherits ActorPage
-@implements IDisposable
 @inject AlarmService Service
 <PageTitle>Status – Ollama Management Studio</PageTitle>
 <h1>Status</h1>
@@ -83,7 +82,6 @@
 @code {
     private SystemState? _state;
     private int _threshold;
-    private Timer? _timer;
 
     protected override async Task LoadAsync()
     {
@@ -98,23 +96,7 @@
 
     protected override void OnAfterRender(bool firstRender)
     {
-        // Quiet refresh: must not clear a message the user is reading, or the number being typed
-        if (firstRender) _timer = new Timer(_ => InvokeAsync(async () =>
-        {
-            try
-            {
-                await RequireSessionAsync();
-                _state = await Service.GetAsync(ActorId);
-            }
-            catch (Exception e) when (e is AccessDeniedException or UserErrorException)
-            {
-                _state = null;
-                Error = e.Message;
-                _timer?.Dispose();
-            }
-            StateHasChanged();
-        }), null, 5000, 5000);
+        // Not LoadAsync, which would replace the number being typed
+        if (firstRender) _ = PollAsync(TimeSpan.FromSeconds(5), async () => _state = await Service.GetAsync(ActorId), () => _state = null);
     }
-
-    public void Dispose() => _timer?.Dispose();
 }

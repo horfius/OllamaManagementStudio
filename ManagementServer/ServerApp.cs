@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using OllamaManagementStudio.Shared;
 
 namespace ManagementServer;
 
@@ -26,9 +27,9 @@ public static class ServerApp
         var options = ServerOptions.Read(builder.Configuration);
 
         // A directory the operator chose keeps its permissions; the default one is always locked down
-        if (options.DataDirectory is null || !Directory.Exists(options.DataPath)) SecretStore.CreatePrivateDirectory(options.DataPath);
-        SecretStore.CreatePrivateDirectory(options.SecretsPath);
-        SecretStore.CreatePrivateDirectory(KeyRing(options));
+        if (options.DataDirectory is null || !Directory.Exists(options.DataPath)) PrivateDirectory.Create(options.DataPath, "Server:DataDirectory");
+        PrivateDirectory.Create(options.SecretsPath, "Server:SecretsDirectory");
+        PrivateDirectory.Create(KeyRing(options), "Server:SecretsDirectory");
         var files = new DatabaseFiles(options);
         var exclusive = files.Lock();
         try { return await CreateAsync(builder, options, files, exclusive); }

@@ -50,17 +50,17 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
             throw new UserErrorException(e is EstException ? e.Message : e is OperationCanceledException ? "The CA did not answer in time." : "The trust certificate is not valid PEM.");
         }
 
-        await settings.SetAsync("est.url", options.BaseUrl);
-        await settings.SetAsync("est.label", options.Label);
-        await settings.SetAsync("est.username", options.Username);
-        await settings.SetSecretAsync("est.password", options.Password);
-        await settings.SetAsync("est.trust", options.TrustPem);
+        await settings.StageAsync(db, "est.url", options.BaseUrl);
+        await settings.StageAsync(db, "est.label", options.Label);
+        await settings.StageAsync(db, "est.username", options.Username);
+        await settings.StageSecretAsync(db, "est.password", options.Password);
+        await settings.StageAsync(db, "est.trust", options.TrustPem);
         db.Audit(actor.UserName, "certificate-authority.update", options.BaseUrl);
         await db.SaveChangesAsync();
         return subjects;
     }
 
-    public async Task<CertificateIssueResponse> IssueAsync(Guid agentId, string csrBase64)
+    public async Task<CertificateIssueResponse> IssueAsync(Guid agentId, string csrBase64, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync();
         if (await db.Agents.FindAsync(agentId) is not { } agent) return new(null, "This agent was removed.");
@@ -70,7 +70,7 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
             var publicKey = ValidateRequest(csr, agent.CertificateNames);
             var options = await LoadOptionsAsync() ?? throw new UserErrorException("No certificate authority is configured on the management server.");
             using var client = new EstClient(options);
-            var chain = await client.IssueChainAsync(csr, publicKey);
+            var chain = await client.IssueChainAsync(csr, publicKey, ct);
             db.Audit(agent.Name, "agent.certificate", chain[0].SerialNumber);
             await db.SaveChangesAsync();
             return new(string.Join('\n', chain.Select(c => c.ExportCertificatePem())), null);
@@ -78,7 +78,7 @@ public class CertificateIssuer(SettingsService settings, IDbContextFactory<AppDb
         catch (Exception e) when (e is UserErrorException or EstException or FormatException or CryptographicException or OperationCanceledException)
         {
             logger.LogWarning("Certificate request from agent {Agent} failed: {Reason}", agent.Name, e.Message);
-            return new(null, e is UserErrorException or EstException ? e.Message : "The certificate request could not be processed.");
+            return new(null, e is UserErrorException or EstException ? e.Message : "The certificate request could not be processed.", (int?)(e as EstException)?.Status);
         }
     }
 

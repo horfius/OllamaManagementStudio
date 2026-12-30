@@ -44,7 +44,7 @@ public class AlarmService(
         if (gigabytes is < 1 or > 10_000) throw new UserErrorException("Enter between 1 and 10,000 GB.");
         await using var db = await factory.CreateDbContextAsync();
         var actor = await db.RequireAdminAsync(actorId);
-        await settings.SetAsync(ThresholdKey, gigabytes.ToString());
+        await settings.StageAsync(db, ThresholdKey, gigabytes.ToString());
         db.Audit(actor.UserName, "alarm.settings", $"model disk below {gigabytes} GB");
         await db.SaveChangesAsync();
     }

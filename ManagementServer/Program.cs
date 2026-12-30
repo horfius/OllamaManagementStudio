@@ -10,7 +10,7 @@ try
     await app.WaitForShutdownAsync();
     return 0;
 }
-catch (UserErrorException e)
+catch (Exception e) when (e is UserErrorException or UnauthorizedAccessException)
 {
     await Console.Error.WriteLineAsync(e.Message);
     return 1;

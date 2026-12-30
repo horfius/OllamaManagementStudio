@@ -31,11 +31,16 @@ public class AgentDirectory(
 {
     public static readonly TimeSpan JoinTokenLifetime = TimeSpan.FromHours(1);
 
-    public async Task<List<AgentView>> ListAsync(Guid actorId)
+    public Task<List<AgentView>> ListAsync(Guid actorId) => QueryAsync(actorId, null);
+
+    public async Task<AgentView?> GetAsync(Guid actorId, Guid agentId) => (await QueryAsync(actorId, agentId)).SingleOrDefault();
+
+    private async Task<List<AgentView>> QueryAsync(Guid actorId, Guid? only)
     {
         await using var db = await factory.CreateDbContextAsync();
         var actor = await db.RequireUserAsync(actorId);
         var agents = await db.Agents.AsNoTracking().Include(a => a.Grants.Where(g => g.UserId == actorId))
+            .Where(a => only == null || a.Id == only)
             .Where(a => actor.IsAdmin || a.Grants.Any(g => g.UserId == actorId)).OrderBy(a => a.Name).ToListAsync();
         return [.. agents.Select(a => View(a, actor.IsAdmin))];
     }
@@ -46,8 +51,6 @@ public class AgentDirectory(
         await using var db = await factory.CreateDbContextAsync();
         return [.. (await db.Agents.AsNoTracking().OrderBy(a => a.Name).ToListAsync()).Select(a => View(a, isAdmin: true))];
     }
-
-    public async Task<AgentView?> GetAsync(Guid actorId, Guid agentId) => (await ListAsync(actorId)).SingleOrDefault(a => a.Agent.Id == agentId);
 
     private AgentView View(Agent agent, bool isAdmin)
     {

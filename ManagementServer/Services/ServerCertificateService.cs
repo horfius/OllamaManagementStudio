@@ -58,7 +58,9 @@ public class ServerCertificateService(
         }
 
         var temporary = CreateTemporary();
-        await StoreAsync(temporary, isTemporary: true);
+        await using var db = await factory.CreateDbContextAsync();
+        await StageAsync(db, temporary, isTemporary: true);
+        await db.SaveChangesAsync();
         _current = Create(temporary, temporary: true);
         logger.LogWarning("No server certificate is configured. Using a temporary self-signed certificate with SHA-256 fingerprint {Fingerprint}", Info.AnchorFingerprint);
     }
@@ -76,11 +78,10 @@ public class ServerCertificateService(
         var next = Create(collection, temporary: false);
         // Connected agents must trust the new issuer before they next reconnect
         await hub.Clients.Group(AgentHub.Accepted).UpdateTrustAnchor(next.Anchor.ExportCertificatePem());
-        await StoreAsync(collection, isTemporary: false);
-        _current = next;
-
+        await StageAsync(db, collection, isTemporary: false);
         db.Audit(actor.UserName, "server-certificate.replace", next.Info.Subject);
         await db.SaveChangesAsync();
+        _current = next;
     }
 
     /// <summary>Called periodically, so certificates renewed by another tool take effect by themselves.</summary>
@@ -129,10 +130,10 @@ public class ServerCertificateService(
         return (certificate, key, password, Convert.ToHexString(SHA256.HashData([.. certificate, .. key ?? []])));
     }
 
-    private async Task StoreAsync(X509Certificate2Collection collection, bool isTemporary)
+    private async Task StageAsync(AppDbContext db, X509Certificate2Collection collection, bool isTemporary)
     {
-        await settings.SetSecretAsync(SettingKey, Convert.ToBase64String(collection.Export(X509ContentType.Pkcs12)!));
-        await settings.SetAsync("tls.temporary", isTemporary ? "true" : null);
+        await settings.StageSecretAsync(db, SettingKey, Convert.ToBase64String(collection.Export(X509ContentType.Pkcs12)!));
+        await settings.StageAsync(db, "tls.temporary", isTemporary ? "true" : null);
     }
 
     private static Current Create(X509Certificate2Collection collection, bool temporary, bool fromDirectory = false)

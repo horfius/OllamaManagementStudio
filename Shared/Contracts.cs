@@ -122,7 +122,8 @@ public record AgentWelcome(string[] CertificateNames, IReadOnlyList<Revocation> 
 public record CertificateIssueRequest(string Csr);
 
 /// <param name="CertificatesPem">Leaf first, then intermediates. Null when Error is set.</param>
-public record CertificateIssueResponse(string? CertificatesPem, string? Error);
+/// <param name="CaStatus">The HTTP status the CA refused with; 202 while it waits for approval. Null if the reason lies elsewhere.</param>
+public record CertificateIssueResponse(string? CertificatesPem, string? Error, int? CaStatus = null);
 
 /// <summary>Methods the server calls on an agent.</summary>
 public interface IAgentClient

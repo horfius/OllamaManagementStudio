@@ -6,8 +6,8 @@ using OllamaManagementStudio.Shared;
 
 namespace AgentService.Server;
 
-/// <summary>Wakes the server link when something it reports has changed.</summary>
-public class StatusSignal
+/// <summary>Wakes a loop that otherwise waits. Several notifications before it looks count as one.</summary>
+public class Signal
 {
     private readonly Channel<bool> _channel = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
@@ -21,6 +21,9 @@ public class StatusSignal
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
     }
 }
+
+/// <summary>Wakes the server link when something it reports has changed.</summary>
+public sealed class StatusSignal : Signal;
 
 public class StatusReporter(OllamaWatchdog watchdog, OllamaLifecycleManagementService lifecycle, OllamaModelService models, CertificateHolder certificate,
     IOptions<AgentOptions> agent, IOptions<OllamaOptions> ollama)

@@ -41,26 +41,27 @@ public sealed class SigningKeyCache : BackgroundService
     {
         while (!ct.IsCancellationRequested)
         {
-            var refreshed = await RefreshAsync(TimeSpan.Zero);
+            var refreshed = await RefreshAsync(TimeSpan.Zero, ct);
             await Task.Delay(refreshed ? RefreshEvery : RetryEvery, ct).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
-    private async Task<bool> RefreshAsync(TimeSpan minimumInterval)
+    private async Task<bool> RefreshAsync(TimeSpan minimumInterval, CancellationToken ct = default)
     {
-        await _refreshing.WaitAsync();
+        await _refreshing.WaitAsync(ct);
         try
         {
             if (Environment.TickCount64 - _lastAttempt < minimumInterval.TotalMilliseconds) return false;
             _lastAttempt = Environment.TickCount64;
 
-            var json = await _server.Http.GetStringAsync(ServerRoutes.Jwks);
+            var json = await _server.Http.GetStringAsync(ServerRoutes.Jwks, ct);
             var keys = Parse(json);
             if (keys.Count == 0) throw new JsonException("The server published no usable keys.");
             _keys = keys;
             _store.Write(AgentStore.SigningKeysFile, json);
             return true;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or IOException)
         {
             _logger.LogWarning("Could not refresh the token keys: {Reason}", e.InnerException?.Message ?? e.Message);

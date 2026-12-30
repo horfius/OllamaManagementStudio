@@ -4,8 +4,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using System.Threading.Channels;
 using AgentService.Server;
 using AgentService.State;
 using OllamaManagementStudio.Shared;
@@ -77,7 +75,7 @@ public static class CertificateFactory
             throw new UnusableCertificateException($"The CA returned a certificate that does not cover {missing}.");
 
         using var withKey = leaf.CopyWithPrivateKey(key);
-        return Usable([withKey, .. issued.Where(c => c != leaf && !IsSelfIssued(c))]);
+        return Usable([withKey, .. issued.Where(c => c != leaf && !CertificateTrust.IsSelfIssued(c))]);
     }
 
     public static bool Covers(X509Certificate2 certificate, string name) =>
@@ -101,12 +99,10 @@ public static class CertificateFactory
     // Windows TLS cannot use an in-memory key, which is what PEM and CopyWithPrivateKey produce
     private static X509Certificate2Collection Usable(X509Certificate2Collection chain) =>
         [X509CertificateLoader.LoadPkcs12(chain[0].Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable), .. chain.Skip(1)];
-
-    private static bool IsSelfIssued(X509Certificate2 c) => c.SubjectName.RawData.AsSpan().SequenceEqual(c.IssuerName.RawData);
 }
 
 /// <summary>Obtains and renews the agent's own certificate through the management server.</summary>
-public sealed partial class CertificateManager(
+public sealed class CertificateManager(
     CertificateHolder holder, AgentStore store, AgentHubConnection hub, StatusSignal signal, ILogger<CertificateManager> logger)
     : BackgroundService
 {
@@ -122,14 +118,14 @@ public sealed partial class CertificateManager(
     /// </summary>
     private record PendingRequest(string KeyPem, byte[] Csr, string[] Names);
 
-    private readonly Channel<bool> _trigger = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+    private readonly Signal _trigger = new();
     private volatile bool _force;
 
     /// <param name="force">Replace the certificate even if it looks fine.</param>
     public void CheckNow(bool force)
     {
         if (force) _force = true;
-        _trigger.Writer.TryWrite(true);
+        _trigger.Notify();
     }
 
     public override Task StartAsync(CancellationToken cancellationToken)
@@ -146,7 +142,7 @@ public sealed partial class CertificateManager(
             TimeSpan wait;
             try
             {
-                await CheckAsync();
+                await CheckAsync(ct);
                 holder.Error = null;
                 failures = 0;
                 wait = CheckEvery * (0.9 + Random.Shared.NextDouble() / 5);
@@ -166,10 +162,7 @@ public sealed partial class CertificateManager(
             }
             signal.Notify();
 
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(wait);
-            try { await _trigger.Reader.ReadAsync(limit.Token); }
-            catch (OperationCanceledException) { }
+            await _trigger.WaitAsync(wait, ct);
         }
     }
 
@@ -180,7 +173,7 @@ public sealed partial class CertificateManager(
         catch (CryptographicException e) { logger.LogError("The stored certificate cannot be used: {Reason}", e.Message); }
     }
 
-    private async Task CheckAsync()
+    private async Task CheckAsync(CancellationToken ct)
     {
         var names = store.State.CertificateNames;
         if (names.Length == 0) throw new CryptographicException("No certificate names are assigned to this agent.");
@@ -191,7 +184,7 @@ public sealed partial class CertificateManager(
 
         var forced = _force;
         _force = false;
-        try { await IssueAsync(names, pending); }
+        try { await IssueAsync(names, pending, ct); }
         catch when (forced)
         {
             _force = true;
@@ -214,7 +207,7 @@ public sealed partial class CertificateManager(
         return null;
     }
 
-    private async Task IssueAsync(string[] names, PendingRequest? pending)
+    private async Task IssueAsync(string[] names, PendingRequest? pending, CancellationToken ct)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         if (pending is null)
@@ -227,7 +220,7 @@ public sealed partial class CertificateManager(
         X509Certificate2Collection chain;
         try
         {
-            chain = CertificateFactory.Complete(await RequestAsync(pending.Csr), key, names);
+            chain = CertificateFactory.Complete(await RequestAsync(pending.Csr, ct), key, names);
         }
         catch (Exception e) when (Classify(e) == Failure.Refused)
         {
@@ -251,21 +244,10 @@ public sealed partial class CertificateManager(
         _ => Failure.Other,
     };
 
-    private async Task<X509Certificate2Collection> RequestAsync(byte[] csr)
+    private async Task<X509Certificate2Collection> RequestAsync(byte[] csr, CancellationToken ct)
     {
-        var response = await hub.RequestCertificate(new CertificateIssueRequest(Convert.ToBase64String(csr)));
+        var response = await hub.RequestCertificate(new CertificateIssueRequest(Convert.ToBase64String(csr))).WaitAsync(ct);
         if (response.CertificatesPem is { } pem) return CertificateTrust.LoadPem(pem);
-        var error = response.Error ?? "The server issued no certificate.";
-        throw new CertificateRequestException(error, FindStatus(error));
+        throw new CertificateRequestException(response.Error ?? "The server issued no certificate.", (HttpStatusCode?)response.CaStatus);
     }
-
-    // The contract passes on only the message of the server's EstException, so the status is read from that
-    private static HttpStatusCode? FindStatus(string error)
-    {
-        if (error.Contains("holding the request for approval")) return HttpStatusCode.Accepted;
-        return CaAnswer().Match(error) is { Success: true } match ? (HttpStatusCode)int.Parse(match.Groups[1].Value) : null;
-    }
-
-    [GeneratedRegex(@"\AThe CA answered ([1-5][0-9]{2}):")]
-    private static partial Regex CaAnswer();
 }

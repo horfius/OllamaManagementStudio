@@ -3,7 +3,4 @@
     <RootNamespace>OllamaManagementStudio.Shared</RootNamespace>
     <AssemblyName>OllamaManagementStudio.Shared</AssemblyName>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="System.Security.Cryptography.Pkcs" />
-  </ItemGroup>
 </Project>
