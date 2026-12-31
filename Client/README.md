@@ -55,8 +55,24 @@ A constructor that takes an `IHttpClientFactory` exists too; it requests clients
 | `ListAgentsAsync` | Agents the key can use, with status, permissions and models |
 | `FindAgentAsync` | One agent by name or id, or null |
 | `FindAgentsWithModelAsync` | Online agents that have a model, those that keep it loaded first |
+| `FindAgentsWithTagsAsync` | Online agents that have all, or any, of the given tags |
+| `ListTagsAsync` | The tags in use on the agents the key can use |
 | `CreateAgentClient` | An `HttpClient` for Ollama's API on an agent, which handles tokens by itself. It can be given to Ollama or OpenAI libraries |
 | `GetAccessTokenAsync` | The token alone, if you send requests yourself |
+
+## Tags and context sizes
+
+Administrators can tag agents with what they are for, such as `chat` or `coding`. Tags help you choose an agent; they don't grant or limit access.
+
+```csharp
+var agents = await studio.FindAgentsWithTagsAsync(["chat"], cancellationToken: ct);
+var model = agents.SelectMany(a => a.Models).First(m => m.Name == "llama3.2:3b");
+var room = model.LoadedContextLength ?? model.ContextLength; // tokens, or null if unknown
+```
+
+`ContextLength` is the most a model supports. `LoadedContextLength` is what it has room for as it is loaded now, which is often much less. For a model that isn't loaded, Ollama decides when it loads it.
+
+Older servers and agents don't report these: tags are then empty and the sizes null.
 
 ## Errors
 

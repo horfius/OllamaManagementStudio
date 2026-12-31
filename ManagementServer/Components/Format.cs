@@ -13,6 +13,17 @@ public static class Format
         return value.ToString(unit == 0 || value >= 100 ? "0" : "0.0", CultureInfo.InvariantCulture) + " " + units[unit];
     }
 
+    /// <summary>The context a model has now, if it is loaded, and the most it supports.</summary>
+    public static string Context(int? loaded, int? max) => (loaded, max) switch
+    {
+        (null, null) => "–",
+        ({ } now, null) => Number(now),
+        (null, { } most) => Number(most),
+        ({ } now, { } most) => $"{Number(now)} of {Number(most)}",
+    };
+
+    private static string Number(int value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
     public static string Ago(DateTime? utc)
     {
         if (utc is not { } time) return "Never";

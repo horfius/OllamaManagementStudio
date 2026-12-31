@@ -86,6 +86,8 @@ started=$(code -m 90 -X PUT "$base/ollama/model/start" -H "$admin" -H "Content-T
 check "start accepted" yes "$([ "$started" = 200 ] || [ "$started" = 202 ] && echo yes || echo "$started")"
 loaded() { https "$base/api/ps" -H "$admin" | grep -q '"tiny'; }
 until_ok "loaded" 60 loaded
+sizes() { curl -sk "https://localhost:$sport/api/v1/agents" -H "$admin" | grep -qE '"name":"tiny:latest"[^}]*"context_length":[0-9]+,"loaded_context_length":[0-9]+'; }
+until_ok "reports its context sizes" 60 sizes
 check "inference through the agent" 200 "$(code -m 60 "$base/api/generate" -H "$admin" -d '{"model":"tiny","prompt":"a","stream":false,"options":{"num_predict":4}}')"
 check "OpenAI-compatible inference" 200 "$(code -m 60 "$base/v1/completions" -H "$admin" -H 'Content-Type: application/json' -d '{"model":"tiny","prompt":"a","max_tokens":4}')"
 check "model outside the user's grant" 403 "$(code "$base/api/generate" -H "$user" -d '{"model":"tiny","prompt":"a"}')"

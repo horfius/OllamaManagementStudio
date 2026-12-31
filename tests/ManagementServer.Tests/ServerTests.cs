@@ -358,6 +358,43 @@ public class ServerTests(ServerFixture server)
     }
 
     [Fact]
+    public async Task Agents_can_be_found_by_tag_without_showing_the_tags_of_others()
+    {
+        var directory = server.Get<AgentDirectory>();
+        var agent = await server.JoinAsync();
+        var second = await server.JoinAsync();
+        var hidden = await server.JoinAsync();
+        await directory.UpdateTagsAsync(server.AdminId, agent.Id, "Vision, chat chat");
+        await directory.UpdateTagsAsync(server.AdminId, second.Id, "chat");
+        await directory.UpdateTagsAsync(server.AdminId, hidden.Id, "chat, private");
+        var user = await server.CreateUserAsync(new GrantInput(agent.Id, ["mine"], false), new GrantInput(second.Id, ["*"], true));
+        await using var hub = await agent.ConnectAsync();
+        var status = TestAgent.Status("mine:latest");
+        await hub.InvokeAsync<AgentWelcome>(nameof(IAgentHub.Hello), status with { Models = [status.Models[0] with { ContextLength = 131072, LoadedContextLength = -1 }] });
+
+        var key = await Keys.CreateAsync(user, "k", null, null, [Scopes.Infer]);
+        async Task<T> GetAsync<T>(string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path) { Headers = { { "Authorization", "Bearer " + key } } };
+            using var response = await server.Http.SendAsync(request);
+            return (await response.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<T>())!;
+        }
+        Assert.Equal([new TagListing("chat", 2), new TagListing("vision", 1)], await GetAsync<List<TagListing>>(ServerRoutes.Tags));
+        Assert.Equal(2, (await GetAsync<List<AgentListing>>(ServerRoutes.Agents + "?tag=chat")).Count);
+        var found = (await GetAsync<List<AgentListing>>(ServerRoutes.Agents + "?tag=CHAT&tag=vision")).Single();
+        Assert.Equal((agent.Id, "chat,vision"), (found.Id, string.Join(',', found.Tags)));
+        Assert.Equal((131072, (int?)null), (found.Models.Single().ContextLength, found.Models.Single().LoadedContextLength));
+        Assert.Empty(await GetAsync<List<AgentListing>>(ServerRoutes.Agents + "?tag=private"));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await server.Http.GetAsync(ServerRoutes.Tags)).StatusCode);
+
+        await Assert.ThrowsAsync<AccessDeniedException>(() => directory.UpdateTagsAsync(user, second.Id, "mine"));
+        foreach (var bad in (string[])["<b>", new string('a', 33), "a b c d e f g h i j k"])
+            await Assert.ThrowsAsync<UserErrorException>(() => directory.UpdateTagsAsync(server.AdminId, agent.Id, bad));
+        await directory.UpdateTagsAsync(server.AdminId, agent.Id, " ");
+        Assert.Empty((await directory.GetAsync(server.AdminId, agent.Id))!.Agent.Tags);
+    }
+
+    [Fact]
     public async Task Token_issued_right_after_an_access_change_is_newer_than_the_revocation()
     {
         var agent = await server.JoinAsync();

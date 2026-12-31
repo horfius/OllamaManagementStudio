@@ -71,6 +71,20 @@ public class OllamaTests
     });
 
     [Fact]
+    public Task Reports_context_sizes_and_asks_for_each_only_once() => RunAsync(async agent =>
+    {
+        await ReportedAsync(agent, s => s.Models.Any(m => m is { Name: Secret, ContextLength: 131072, LoadedContextLength: null }));
+        await ExecuteAsync(agent, CommandType.StartModel, "secret");
+        agent.Ollama.Requests.Clear();
+        await ReportedAsync(agent, s => s.Models.Any(m => m is { Name: Secret, ContextLength: 131072, LoadedContextLength: 8192 }));
+        await agent.Get<Server.StatusReporter>().GetAsync(default);
+        Assert.DoesNotContain(agent.Ollama.Requests, r => r.Target == "/api/show");
+
+        // Not asked about, but still listed
+        Assert.Contains((await agent.Get<Server.StatusReporter>().GetAsync(default)).Models, m => m is { Name: "big:120b-cloud", ContextLength: null });
+    });
+
+    [Fact]
     public Task Loads_an_embedding_model() => RunAsync(async agent =>
     {
         agent.Ollama.Installed["embedder:latest"] = "embedding";

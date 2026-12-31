@@ -26,11 +26,19 @@ public static class ApiEndpoints
             return result.Token is not null ? Results.Json(result.Token) : Results.Json(new { error = result.Error }, statusCode: result.Status);
         });
 
-        credentials.MapGet(ServerRoutes.Agents, async (HttpContext http, ApiKeyService keys) =>
+        credentials.MapGet(ServerRoutes.Agents, async (HttpContext http, ApiKeyService keys, string[]? tag) =>
         {
             http.Response.Headers.CacheControl = "no-store";
-            return await keys.ListAgentsAsync(ReadApiKey(http.Request)) is { } agents
+            return await keys.ListAgentsAsync(ReadApiKey(http.Request), tag ?? []) is { } agents
                 ? Results.Json(agents)
+                : Results.Json(new { error = "The API key is not valid." }, statusCode: 401);
+        });
+
+        credentials.MapGet(ServerRoutes.Tags, async (HttpContext http, ApiKeyService keys) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return await keys.ListTagsAsync(ReadApiKey(http.Request)) is { } tags
+                ? Results.Json(tags)
                 : Results.Json(new { error = "The API key is not valid." }, statusCode: 401);
         });
 

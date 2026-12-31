@@ -114,7 +114,7 @@ public sealed class FakeOllama : IAsyncDisposable
                 break;
             case "/api/show" when Read(body, out _, out var shown):
                 if (!Installed.TryGetValue(shown, out var capability)) await FailAsync(context, 404, $"model '{shown}' not found");
-                else await context.Response.WriteAsync($$"""{"capabilities":["{{capability}}"]}""");
+                else await context.Response.WriteAsync($$$"""{"capabilities":["{{{capability}}}"],"model_info":{"general.architecture":"llama","llama.context_length":131072}}""");
                 break;
             case "/api/chat" when body.Contains("wait-for-test"):
                 await context.Response.WriteAsync("{\"part\":1}\n");

@@ -83,7 +83,7 @@
     {
         <div class="scroll">
             <table class="@(Live ? null : "stale")">
-                <thead><tr><th scope="col">Name</th><th scope="col">Parameters</th><th scope="col">Quantization</th><th scope="col" class="num">Size</th><th scope="col">Modified</th><th scope="col">Status</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead>
+                <thead><tr><th scope="col">Name</th><th scope="col">Parameters</th><th scope="col">Quantization</th><th scope="col" class="num" title="In tokens. For a loaded model: what it has room for now, of the most it supports.">Context</th><th scope="col" class="num">Size</th><th scope="col">Modified</th><th scope="col">Status</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead>
                 <tbody>
                 @foreach (var m in status.Models.OrderBy(m => m.Name))
                 {
@@ -91,6 +91,7 @@
                         <td>@m.Name</td>
                         <td>@(m.ParameterSize ?? "–")</td>
                         <td>@(m.Quantization ?? "–")</td>
+                        <td class="num">@Format.Context(m.LoadedContextLength, m.ContextLength)</td>
                         <td class="num">@Format.Bytes(m.Size)</td>
                         <td>@Format.Date(m.ModifiedAt)</td>
                         <td>@ModelStatus(status, m)</td>
@@ -119,6 +120,7 @@
 <section>
     <h2>Details</h2>
     <dl>
+        <dt>Tags</dt><dd><Tags Values="_view.Agent.Tags" /></dd>
         <dt>Address</dt><dd><code>@_view.Agent.Url</code></dd>
         <dt>Ollama</dt>
         <dd>
@@ -137,6 +139,11 @@
         <dt>Certificate</dt><dd>@(_view.Status?.CertificateExpiresAt is { } expires ? $"Expires {Format.Date(expires)}" : "None")</dd>
     </dl>
     <AuthorizeView Roles="@AppClaims.AdminRole">
+        <form class="inline" @onsubmit="SaveTagsAsync" @onsubmit:preventDefault>
+            <label>Tags<input @bind="_tags" placeholder="chat, coding" aria-describedby="tags-hint" /></label>
+            <button disabled="@Busy">Save tags</button>
+        </form>
+        <p class="hint" id="tags-hint">What this agent is for, separated by commas. Applications can search for agents by tag. Tags don't restrict access.</p>
         <form class="inline" @onsubmit="SaveNamesAsync" @onsubmit:preventDefault>
             <label>Certificate names<input @bind="_names" required /></label>
             <label>Port<input type="number" min="1" max="65535" @bind="_port" required /></label>
@@ -156,7 +163,7 @@
     private List<Command> _commands = [];
     private readonly HashSet<Guid> _dismissed = [];
     private Confirm _confirm = null!;
-    private string _model = "", _names = "";
+    private string _model = "", _names = "", _tags = "";
     private int _port;
 
     private bool Live => _view?.Health is AgentHealth.Online or AgentHealth.NeedsAttention;
@@ -177,7 +184,7 @@
     protected override async Task LoadAsync()
     {
         await RefreshAsync();
-        if (_view is not null) (_names, _port) = (string.Join(", ", _view.Agent.CertificateNames), _view.Agent.Port);
+        if (_view is not null) (_names, _port, _tags) = (string.Join(", ", _view.Agent.CertificateNames), _view.Agent.Port, string.Join(", ", _view.Agent.Tags));
     }
 
     private async Task RefreshAsync()
@@ -225,6 +232,13 @@
     private async Task SaveNamesAsync()
     {
         if (await RunAsync(async () => { await Directory.UpdateNamesAsync(ActorId, Id, _names, _port); await RefreshAsync(); })) Notice = "Saved.";
+    }
+
+    private async Task SaveTagsAsync()
+    {
+        if (!await RunAsync(async () => { await Directory.UpdateTagsAsync(ActorId, Id, _tags); await RefreshAsync(); })) return;
+        _tags = string.Join(", ", _view?.Agent.Tags ?? []);
+        Notice = "Tags saved.";
     }
 
     private async Task RenewAsync()

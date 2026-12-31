@@ -47,6 +47,9 @@ public sealed record StudioAgent
     /// <summary>The model an operator keeps loaded, which therefore answers without a loading delay.</summary>
     [JsonPropertyName("running_model")] public string? RunningModel { get; init; }
 
+    /// <summary>What an administrator says the agent is for, such as <c>chat</c>. Lower case. Empty from servers that don't have tags yet.</summary>
+    [JsonPropertyName("tags")] public IReadOnlyList<string> Tags { get; init; } = [];
+
     /// <summary>State of the agent.</summary>
     [JsonIgnore] public AgentStatus Status => StatusText switch
     {
@@ -63,6 +66,13 @@ public sealed record StudioAgent
         return Models.Any(m => string.Equals(WithTag(m.Name), WithTag(model), StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>Whether the agent has a tag, ignoring case.</summary>
+    public bool HasTag(string tag)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tag);
+        return Tags.Contains(tag.Trim(), StringComparer.OrdinalIgnoreCase);
+    }
+
     internal static string WithTag(string model) => model.IndexOf(':', model.LastIndexOf('/') + 1) < 0 ? model + ":latest" : model;
 }
 
@@ -77,6 +87,22 @@ public sealed record StudioModel
     [JsonPropertyName("parameter_size")] public string? ParameterSize { get; init; }
     /// <summary>For example <c>Q4_K_M</c>.</summary>
     [JsonPropertyName("quantization")] public string? Quantization { get; init; }
+    /// <summary>The most tokens the model supports, for the conversation and the answer together. Null if unknown.</summary>
+    [JsonPropertyName("context_length")] public int? ContextLength { get; init; }
+    /// <summary>
+    /// The tokens it has room for as it is loaded now, often fewer than <see cref="ContextLength"/>.
+    /// Null if it is not loaded or unknown. A request with another <c>num_ctx</c> makes Ollama load it again.
+    /// </summary>
+    [JsonPropertyName("loaded_context_length")] public int? LoadedContextLength { get; init; }
+}
+
+/// <summary>A tag that administrators gave to agents.</summary>
+public sealed record StudioTag
+{
+    /// <summary>In lower case.</summary>
+    [JsonPropertyName("name")] public required string Name { get; init; }
+    /// <summary>How many agents that the API key can use have it, whatever their status.</summary>
+    [JsonPropertyName("agents")] public int AgentCount { get; init; }
 }
 
 /// <summary>A token that works on one agent.</summary>

@@ -44,6 +44,7 @@ public class StackTests : IAsyncLifetime
         _ollama.MapGet("/api/version", () => new { version = "0.40.26" });
         _ollama.MapGet("/api/tags", () => new { models = _models.Keys.Select(m => new { name = m, model = m, size = 1000, modified_at = DateTime.UtcNow, digest = "x", details = new { parameter_size = "8B", quantization_level = "Q4" } }) });
         _ollama.MapGet("/api/ps", () => new { models = Array.Empty<object>() });
+        _ollama.MapPost("/api/show", () => new Dictionary<string, object> { ["model_info"] = new Dictionary<string, object> { ["general.architecture"] = "llama", ["llama.context_length"] = 8192 } });
         _ollama.MapPost("/api/chat", async (HttpContext http) =>
         {
             for (var i = 0; i < 3; i++)
@@ -179,6 +180,12 @@ public class StackTests : IAsyncLifetime
         using var http = new HttpClient(handler);
         var studio = new OllamaManagementStudio.Client.StudioClient(http, new() { ServerUrl = new Uri(_server.Url), ApiKey = key });
         var found = (await studio.FindAgentsWithModelAsync("llama3")).Single();
+        Assert.Equal(8192, found.Models.Single(m => m.Name == "llama3:latest").ContextLength);
+        Assert.Empty(await studio.ListTagsAsync());
+        await _server.Get<AgentDirectory>().UpdateTagsAsync(_server.AdminId, found.Id, "Chat, coding");
+        Assert.Equal(["chat", "coding"], (await studio.ListTagsAsync()).Select(t => t.Name));
+        Assert.Equal(found.Id, (await studio.FindAgentsWithTagsAsync(["chat"])).Single().Id);
+        Assert.Empty(await studio.FindAgentsWithTagsAsync(["chat", "vision"]));
         Assert.Equal(("box", id), (found.Name, found.Id));
         Assert.Equal("llama3:latest", found.Models.Single().Name);
         using (var ollama = studio.CreateAgentClient(found))

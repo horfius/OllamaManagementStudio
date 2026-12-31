@@ -44,6 +44,30 @@ public class PageTests : BunitContext
     private static IEnumerable<Claim> Claims(ClaimsPrincipal principal) => principal.Claims.Where(c => c.Type is ClaimTypes.NameIdentifier or AppClaims.Stamp or AppClaims.Session);
 
     [Fact]
+    public async Task Tags_and_context_sizes_are_shown_and_tags_can_be_changed()
+    {
+        var agent = await _server.JoinAsync();
+        await using var hub = await agent.ConnectAsync();
+        var status = TestAgent.Status("loaded:latest", "idle:latest");
+        await hub.InvokeAsync<AgentWelcome>(nameof(IAgentHub.Hello), status with
+        {
+            Models = [status.Models[0] with { ContextLength = 131072, LoadedContextLength = 8192 }, status.Models[1] with { ContextLength = 4096 }],
+        });
+        var page = Render<AgentDetail>(p => p.Add(x => x.Id, agent.Id));
+        page.WaitForAssertion(() => Assert.Contains("8,192 of 131,072", page.Markup), Wait);
+        Assert.Contains("4,096", page.Markup);
+
+        page.Find("input[aria-describedby=tags-hint]").Change("Coding, chat");
+        page.FindAll("form").Single(f => f.TextContent.Contains("Save tags")).Submit();
+        page.WaitForAssertion(() => Assert.Equal(["chat", "coding"], page.FindAll(".tags li").Select(t => t.TextContent)), Wait);
+        Assert.Equal("chat, coding", page.Find("input[aria-describedby=tags-hint]").GetAttribute("value"));
+
+        var list = Render<Agents>();
+        list.WaitForAssertion(() => Assert.Equal(["chat", "coding"],
+            list.FindAll("tr").Single(r => r.TextContent.Contains(agent.Name)).QuerySelectorAll(".tags li").Select(t => t.TextContent)), Wait);
+    }
+
+    [Fact]
     public async Task Api_key_can_be_created_and_revoked()
     {
         var agent = await _server.JoinAsync();

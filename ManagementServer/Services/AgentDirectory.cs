@@ -30,6 +30,7 @@ public class AgentDirectory(
     IDbContextFactory<AppDbContext> factory, AgentRegistry registry, IHubContext<AgentHub, IAgentClient> hub, TokenService tokens)
 {
     public static readonly TimeSpan JoinTokenLifetime = TimeSpan.FromHours(1);
+    public const int MaxTags = 10, MaxTagLength = 32;
 
     public Task<List<AgentView>> ListAsync(Guid actorId) => QueryAsync(actorId, null);
 
@@ -78,7 +79,8 @@ public class AgentDirectory(
     {
         AgentVersion = status.AgentVersion ?? "",
         HostMode = status.HostMode ?? "",
-        Models = [.. (status.Models ?? []).Where(m => m?.Name is not null)],
+        Models = [.. (status.Models ?? []).Where(m => m?.Name is not null).Select(m => m with
+            { ContextLength = m.ContextLength > 0 ? m.ContextLength : null, LoadedContextLength = m.LoadedContextLength > 0 ? m.LoadedContextLength : null })],
         Selected = status.Selected?.Name is null ? null : status.Selected,
         LoadedModels = [.. (status.LoadedModels ?? []).Where(m => m is not null)],
     };
@@ -133,6 +135,17 @@ public class AgentDirectory(
         db.Audit(actor.UserName, "agent.update", agent.Name);
         await db.SaveChangesAsync();
         if (changed && registry.Online(agentId) is { } live) await hub.Clients.Client(live.ConnectionId).RenewCertificate(names);
+    }
+
+    public async Task UpdateTagsAsync(Guid actorId, Guid agentId, string tags)
+    {
+        var parsed = ParseTags(tags);
+        await using var db = await factory.CreateDbContextAsync();
+        var actor = await db.RequireAdminAsync(actorId);
+        var agent = await db.Agents.FindAsync(agentId) ?? throw new UserErrorException("That agent no longer exists.");
+        agent.Tags = parsed;
+        db.Audit(actor.UserName, "agent.tags", $"{agent.Name}: {string.Join(", ", parsed)}");
+        await db.SaveChangesAsync();
     }
 
     public async Task RequestRenewalAsync(Guid actorId, Guid agentId)
@@ -203,6 +216,18 @@ public class AgentDirectory(
     }
 
     private static byte[] HashJoinToken(string token) => SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
+
+    /// <summary>Lower case and without duplicates, so that "Chat" and "chat" are one tag.</summary>
+    public static string[] ParseTags(string input)
+    {
+        var tags = input.Split([',', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => t.ToLowerInvariant()).Distinct().Order(StringComparer.Ordinal).ToArray();
+        if (tags.Length > MaxTags) throw new UserErrorException($"An agent can have up to {MaxTags} tags.");
+        foreach (var tag in tags)
+            if (tag.Length > MaxTagLength || !tag.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.'))
+                throw new UserErrorException($"“{tag}” is not a valid tag. Use up to {MaxTagLength} letters, digits, hyphens, dots or underscores.");
+        return tags;
+    }
 
     public static string[] ParseNames(string input)
     {

@@ -84,6 +84,20 @@ public sealed class StudioClient : IStudioClient
     }
 
     /// <inheritdoc/>
+    public async Task<IReadOnlyList<StudioAgent>> FindAgentsWithTagsAsync(IEnumerable<string> tags, bool matchAll = true, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+        string[] wanted = [.. tags];
+        if (wanted.Length == 0 || wanted.Any(string.IsNullOrWhiteSpace)) throw new ArgumentException("Name at least one tag, and no empty ones.", nameof(tags));
+        var agents = await ListAgentsAsync(cancellationToken).ConfigureAwait(false);
+        return [.. agents.Where(a => a.Status == AgentStatus.Online && (matchAll ? wanted.All(a.HasTag) : wanted.Any(a.HasTag)))];
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<StudioTag>> ListTagsAsync(CancellationToken cancellationToken = default) =>
+        await SendAsync<List<StudioTag>>(HttpMethod.Get, "api/v1/tags", null, cancellationToken).ConfigureAwait(false);
+
+    /// <inheritdoc/>
     public Task<AgentAccessToken> GetAccessTokenAsync(Guid agentId, bool forceRefresh = false, CancellationToken cancellationToken = default) =>
         GetTokenAsync(agentId, forceRefresh ? _tokens.GetValueOrDefault(agentId)?.Token : null, cancellationToken);
 

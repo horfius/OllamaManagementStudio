@@ -14,6 +14,16 @@ public interface IStudioClient
     /// <summary>Lists the online agents that have a model installed, those that keep it loaded first.</summary>
     Task<IReadOnlyList<StudioAgent>> FindAgentsWithModelAsync(string model, CancellationToken cancellationToken = default);
 
+    /// <summary>Lists the online agents that have the given tags, sorted by name.</summary>
+    /// <param name="tags">At least one. Case is ignored.</param>
+    /// <param name="matchAll">True for agents that have every tag, false for those that have any of them.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    Task<IReadOnlyList<StudioAgent>> FindAgentsWithTagsAsync(IEnumerable<string> tags, bool matchAll = true, CancellationToken cancellationToken = default);
+
+    /// <summary>Lists the tags in use on the agents the API key can use, sorted by name.</summary>
+    /// <exception cref="StudioException">The server refused the key, or doesn't have tags yet (404).</exception>
+    Task<IReadOnlyList<StudioTag>> ListTagsAsync(CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Exchanges the API key for a token for one agent. The token is reused until shortly before it expires.
     /// Only needed when you send requests yourself; <see cref="CreateAgentClient(StudioAgent)"/> does this for you.

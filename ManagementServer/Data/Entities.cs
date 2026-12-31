@@ -60,6 +60,8 @@ public class Agent
     /// <summary>DNS names and IP addresses the agent may hold a certificate for. The first is used in its URL.</summary>
     public required string[] CertificateNames { get; set; }
     public int Port { get; set; } = 11443;
+    /// <summary>What the agent is for, in an administrator's words. Lower case, sorted.</summary>
+    public string[] Tags { get; set; } = [];
     /// <summary>SubjectPublicKeyInfo; null until the agent has joined.</summary>
     public byte[]? PublicKey { get; set; }
     public byte[]? JoinTokenHash { get; set; }

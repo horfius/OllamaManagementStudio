@@ -57,6 +57,10 @@ namespace ManagementServer.Data.Migrations
                     b.Property<byte[]>("PublicKey")
                         .HasColumnType("BLOB");
 
+                    b.PrimitiveCollection<string>("Tags")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Name")

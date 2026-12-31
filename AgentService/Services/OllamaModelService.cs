@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -38,6 +39,9 @@ public sealed class OllamaModelService(Uri address) : IDisposable
         Timeout = Timeout.InfiniteTimeSpan, // pulling and loading models is slow
     };
 
+    // Asking Ollama reads the model's file, and the answer changes only with the model
+    private readonly ConcurrentDictionary<string, (DateTime? ModifiedAt, int? Length)> _contextLengths = new();
+
     public Uri Address => address;
 
     public async Task<(ProbeResult Result, string? Version)> ProbeAsync(TimeSpan timeout, CancellationToken ct)
@@ -60,19 +64,44 @@ public sealed class OllamaModelService(Uri address) : IDisposable
         }
     }
 
-    public async Task<IReadOnlyList<InstalledModel>> ListAsync(CancellationToken ct) =>
-        [.. Models(await GetAsync("/api/tags", ct)).Select(m => new InstalledModel(
-            (string)m["name"]!,
-            (long?)m["size"] ?? 0,
-            DateTimeOffset.TryParse((string?)m["modified_at"], out var modified) ? modified.UtcDateTime : null,
-            (string?)m["details"]?["parameter_size"],
-            (string?)m["details"]?["quantization_level"]))];
+    public async Task<IReadOnlyList<InstalledModel>> ListAsync(CancellationToken ct)
+    {
+        var result = new List<InstalledModel>();
+        foreach (var m in Models(await GetAsync("/api/tags", ct)))
+        {
+            var model = new InstalledModel(
+                (string)m["name"]!,
+                (long?)m["size"] ?? 0,
+                DateTimeOffset.TryParse((string?)m["modified_at"], out var modified) ? modified.UtcDateTime : null,
+                (string?)m["details"]?["parameter_size"],
+                (string?)m["details"]?["quantization_level"]);
+            // Cloud models are never served, and Ollama might ask ollama.com about them, so their size stays unknown
+            if (!string.IsNullOrEmpty((string?)m["remote_host"]) || !ModelName.TryNormalize(model.Name, out var name) || ModelName.IsCloud(name))
+                _contextLengths[model.Name] = (model.ModifiedAt, null);
+            result.Add(model);
+        }
+        return result;
+    }
 
     public async Task<IReadOnlyList<LoadedModel>> ListLoadedAsync(CancellationToken ct) =>
         [.. Models(await GetAsync("/api/ps", ct)).Select(m => new LoadedModel(
             (string)m["name"]!,
             DateTimeOffset.TryParse((string?)m["expires_at"], out var expires) ? expires : null,
             (int?)m["context_length"]))];
+
+    /// <summary>The most tokens a model supports, or null if Ollama does not say.</summary>
+    public async Task<int?> GetContextLengthAsync(InstalledModel model, CancellationToken ct)
+    {
+        if (_contextLengths.TryGetValue(model.Name, out var known) && known.ModifiedAt == model.ModifiedAt) return known.Length;
+        var info = (await ShowAsync(model.Name, ct))["model_info"] as JsonObject;
+        var length = info?["general.architecture"] is JsonValue architecture && info[$"{architecture}.context_length"] is JsonValue value
+            && value.TryGetValue<int>(out var tokens) && tokens > 0 ? tokens : (int?)null;
+        _contextLengths[model.Name] = (model.ModifiedAt, length);
+        return length;
+    }
+
+    private Task<JsonNode> ShowAsync(string model, CancellationToken ct) =>
+        SendForJsonAsync(HttpMethod.Post, "/api/show", new JsonObject { ["model"] = model }, ct);
 
     private static IEnumerable<JsonNode> Models(JsonNode response) =>
         (response["models"] as JsonArray ?? []).OfType<JsonNode>().Where(m => m["name"] is not null);
@@ -150,7 +179,7 @@ public sealed class OllamaModelService(Uri address) : IDisposable
 
     private async Task<bool> IsEmbeddingOnlyAsync(string model, CancellationToken ct)
     {
-        var details = await SendForJsonAsync(HttpMethod.Post, "/api/show", new JsonObject { ["model"] = model }, ct);
+        var details = await ShowAsync(model, ct);
         var capabilities = (details["capabilities"] as JsonArray ?? []).Select(c => c?.ToString()).ToArray();
         return capabilities.Contains("embedding") && !capabilities.Contains("completion");
     }

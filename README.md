@@ -136,6 +136,17 @@ curl -X POST https://studio.lan:7443/api/v1/token -H "Authorization: Bearer $OMS
   -H "Content-Type: application/json" -d '{"agent":"gpu-box-1"}'
 ```
 
+### Find agents by tag
+
+On an agent's page, an administrator can give it tags such as `chat` or `coding` that say what it is for. Tags don't restrict access. Applications search by them with an API key:
+
+```
+curl https://studio.lan:7443/api/v1/tags -H "Authorization: Bearer $OMS_API_KEY"
+curl "https://studio.lan:7443/api/v1/agents?tag=chat&tag=vision" -H "Authorization: Bearer $OMS_API_KEY"
+```
+
+The first lists the tags in use on the agents that key can use, the second the agents that have all the given tags. For each model, `context_length` is the most tokens it supports and `loaded_context_length` what it has room for now, or null if it isn't loaded.
+
 ### From .NET
 
 The [client library](Client/README.md) finds agents and handles tokens, with or without dependency injection. It uses `GET /api/v1/agents`, which takes an API key like the token endpoint and lists the agents, permissions and models that key can use.

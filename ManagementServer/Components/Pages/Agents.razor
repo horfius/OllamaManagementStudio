@@ -25,13 +25,14 @@ else
     <p class="counts">@Count(AgentHealth.Online) online · @Count(AgentHealth.NeedsAttention) need attention · @Count(AgentHealth.Offline) offline@(Count(AgentHealth.Joining) is > 0 and var n ? $" · {n} joining" : "")</p>
     <div class="scroll">
         <table>
-            <thead><tr><th scope="col">Status</th><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Ollama</th><th scope="col" class="num">Models</th><th scope="col">Certificate expires</th><th scope="col">Last seen</th></tr></thead>
+            <thead><tr><th scope="col">Status</th><th scope="col">Name</th><th scope="col">Tags</th><th scope="col">Address</th><th scope="col">Ollama</th><th scope="col" class="num">Models</th><th scope="col">Certificate expires</th><th scope="col">Last seen</th></tr></thead>
             <tbody>
             @foreach (var a in _agents.OrderBy(a => a.Health switch { AgentHealth.NeedsAttention => 0, AgentHealth.Offline => 1, AgentHealth.Joining => 2, _ => 3 }).ThenBy(a => a.Agent.Name))
             {
                 <tr class="@(a.Health == AgentHealth.Offline ? "stale" : null)">
                     <td><Health Value="a.Health" /></td>
                     <td><a href="/agents/@a.Agent.Id">@a.Agent.Name</a></td>
+                    <td><Tags Values="a.Agent.Tags" /></td>
                     <td><code>@a.Agent.Url</code></td>
                     <td>@(a.Status is null ? "–" : $"{a.Status.Ollama} {a.Status.OllamaVersion}")</td>
                     <td class="num">@(a.Status?.Models.Count.ToString() ?? "–")</td>

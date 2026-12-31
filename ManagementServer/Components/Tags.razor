@@ -1,0 +1,16 @@
+@if (Values.Count == 0)
+{
+    <text>–</text>
+}
+else
+{
+    <ul class="tags">
+        @foreach (var tag in Values)
+        {
+            <li>@tag</li>
+        }
+    </ul>
+}
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Values { get; set; } = [];
+}

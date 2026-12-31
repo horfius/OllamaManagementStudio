@@ -19,7 +19,7 @@ public class StudioClientTests
     {
         var studio = Create();
         var agents = await studio.ListAgentsAsync();
-        Assert.Equal([AgentStatus.Online, AgentStatus.Online, AgentStatus.Unknown], agents.Select(a => a.Status));
+        Assert.Equal([AgentStatus.Online, AgentStatus.Online, AgentStatus.Unknown, AgentStatus.Offline], agents.Select(a => a.Status));
         Assert.Equal("3.2B", agents[0].Models[0].ParameterSize);
         Assert.Equal(Gpu, (await studio.FindAgentAsync("GPU"))!.Id);
         Assert.Equal("gpu", (await studio.FindAgentAsync(Gpu.ToString()))!.Name);
@@ -28,6 +28,28 @@ public class StudioClientTests
         // The agent that has it loaded comes first; one in an unknown state is left out
         Assert.Equal(["gpu", "cpu"], (await studio.FindAgentsWithModelAsync("llama3")).Select(a => a.Name));
         Assert.Empty(await studio.FindAgentsWithModelAsync("llama3:70b"));
+    }
+
+    [Fact]
+    public async Task Finds_agents_by_tag()
+    {
+        var studio = Create();
+        async Task<string[]> Find(bool all, params string[] tags) => [.. (await studio.FindAgentsWithTagsAsync(tags, all)).Select(a => a.Name)];
+        Assert.Equal(["cpu", "gpu"], await Find(true, "Chat"));
+        Assert.Equal(["gpu"], await Find(true, "chat", " vision "));
+        Assert.Equal(["cpu", "gpu"], await Find(false, "chat", "vision"));
+        Assert.Empty(await Find(true, "spare")); // only on an agent in an unknown state
+        await Assert.ThrowsAsync<ArgumentException>(() => Find(true));
+        await Assert.ThrowsAsync<ArgumentException>(() => Find(false, "chat", " "));
+
+        var tags = await studio.ListTagsAsync();
+        Assert.Equal(new StudioTag { Name = "chat", AgentCount = 2 }, tags[0]);
+
+        // A server that sends neither tags nor sizes still works
+        var model = (await studio.FindAgentAsync("new"))!.Models[0];
+        Assert.Equal((131072, 8192), (model.ContextLength, model.LoadedContextLength));
+        Assert.Null((await studio.FindAgentAsync("plain"))!.Models[0].ContextLength);
+        Assert.False((await studio.FindAgentAsync("plain"))!.HasTag("chat"));
     }
 
     [Fact]
@@ -173,13 +195,15 @@ public class StudioClientTests
                 Assert.True(JsonDocument.Parse(body).RootElement.GetProperty("agent").TryGetGuid(out _));
                 return Json(new { access_token = $"token-{Interlocked.Increment(ref _tokens)}", token_type = "Bearer", expires_in = TokenSeconds });
             }
+            if (request.RequestUri.AbsolutePath == "/api/v1/tags") return Json(new[] { new { name = "chat", agents = 2 }, new { name = "vision", agents = 1 } });
             Assert.Equal("/api/v1/agents", request.RequestUri.AbsolutePath);
-            object[] models = [new { name = "llama3:latest", size = 1, parameter_size = "3.2B" }];
+            object[] models = [new { name = "llama3:latest", size = 1, parameter_size = "3.2B", context_length = 131072, loaded_context_length = 8192 }];
             return Json(new object[]
             {
-                new { id = Cpu, name = "cpu", url = "https://cpu.lan:11443", status = "online", models, permissions = new[] { "infer" } },
-                new { id = Gpu, name = "gpu", url = "https://gpu.lan:11443", status = "online", models, running_model = "llama3:latest" },
-                new { id = Guid.NewGuid(), name = "new", url = "https://new.lan:11443", status = "added in a later version", models },
+                new { id = Cpu, name = "cpu", url = "https://cpu.lan:11443", status = "online", models, permissions = new[] { "infer" }, tags = new[] { "chat" } },
+                new { id = Gpu, name = "gpu", url = "https://gpu.lan:11443", status = "online", models, running_model = "llama3:latest", tags = new[] { "chat", "vision" } },
+                new { id = Guid.NewGuid(), name = "new", url = "https://new.lan:11443", status = "added in a later version", models, tags = new[] { "spare" } },
+                new { id = Guid.NewGuid(), name = "plain", url = "https://plain.lan:11443", status = "offline", models = new[] { new { name = "old:latest", size = 1 } } },
             });
         }
 

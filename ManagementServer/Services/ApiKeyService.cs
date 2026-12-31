@@ -67,20 +67,28 @@ public class ApiKeyService(IDbContextFactory<AppDbContext> factory, SecretStore 
     }
 
     /// <summary>The joined agents a key can use, or null if the key is not valid.</summary>
-    public async Task<List<AgentListing>?> ListAgentsAsync(string? presented)
+    /// <param name="tags">Only agents that have all of these.</param>
+    public async Task<List<AgentListing>?> ListAgentsAsync(string? presented, params string?[] tags)
     {
         await using var db = await factory.CreateDbContextAsync();
         if (await FindValidAsync(db, presented) is not { } key) return null;
         return [.. (await agents.ListAsync(key.UserId))
             .Where(a => a.Health != AgentHealth.Joining && (key.AgentId is null || key.AgentId == a.Agent.Id))
+            .Where(a => tags.All(t => a.Agent.Tags.Contains(t?.Trim(), StringComparer.OrdinalIgnoreCase)))
             .Select(a => (View: a, Scopes: EffectiveScopes(key, a.CanManage)))
             .Where(a => a.Scopes.Length > 0)
             .Select(a => new AgentListing(a.View.Agent.Id, a.View.Agent.Name, a.View.Agent.Url,
                 a.View.Health switch { AgentHealth.Online => "online", AgentHealth.NeedsAttention => "needs_attention", _ => "offline" },
                 a.View.LastSeen, a.Scopes,
-                [.. (a.View.Status?.Models ?? []).Select(m => new AgentListingModel(m.Name, m.Size, m.ParameterSize, m.Quantization))],
-                a.View.Status?.Selected is { State: ModelState.Running } selected ? selected.Name : null))];
+                [.. (a.View.Status?.Models ?? []).Select(m => new AgentListingModel(m.Name, m.Size, m.ParameterSize, m.Quantization, m.ContextLength, m.LoadedContextLength))],
+                a.View.Status?.Selected is { State: ModelState.Running } selected ? selected.Name : null, a.View.Agent.Tags))];
     }
+
+    /// <summary>The tags of those agents, or null if the key is not valid. Tags of other agents stay hidden.</summary>
+    public async Task<List<TagListing>?> ListTagsAsync(string? presented) =>
+        await ListAgentsAsync(presented) is { } listed
+            ? [.. listed.SelectMany(a => a.Tags).GroupBy(t => t).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new TagListing(g.Key, g.Count()))]
+            : null;
 
     private async Task<ApiKey?> FindValidAsync(AppDbContext db, string? presented)
     {
