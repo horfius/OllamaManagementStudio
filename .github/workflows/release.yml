@@ -1,4 +1,5 @@
 # Pushing a tag such as v1.2.3 tests that commit and then publishes the images, the programs and the NuGet package.
+# The commit must be on main; a tag on any other commit stops the run before anything is built.
 # A tag with a suffix, such as v1.2.3-beta.1, becomes a pre-release and does not move the "latest" tag of the images.
 name: Release
 on:
@@ -14,6 +15,7 @@ env:
 
 jobs:
   test:
+    needs: version
     uses: ./.github/workflows/build.yml
 
   version:
@@ -23,6 +25,12 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       image: ${{ steps.version.outputs.image }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit on main
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main || { echo "::error::$GITHUB_REF_NAME is not on main, so it is not released"; exit 1; }
       - id: version
         run: |
           version=${GITHUB_REF_NAME#v}

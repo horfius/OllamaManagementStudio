@@ -198,7 +198,7 @@ Package versions are in `Directory.Packages.props`.
 
 ## Release
 
-GitHub Actions builds and tests every push to `main` and every pull request, on Linux and Windows, and runs both images together. To release, tag the commit:
+GitHub Actions builds and tests every push to `main` and every pull request, on Linux and Windows, and runs both images together. To release, tag a commit that is on `main` on GitHub. A tag on any other commit stops with an error and publishes nothing.
 
 ```
 git tag v1.2.3
