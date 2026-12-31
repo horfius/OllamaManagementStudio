@@ -89,9 +89,17 @@ public sealed class FakeCa : IAsyncDisposable
     {
         await _app.DisposeAsync();
         if (!OperatingSystem.IsWindows()) return;
-        // On Windows, .NET puts the intermediates a TLS server sends into the user's certificate store
-        using var store = new X509Store(StoreName.CertificateAuthority, StoreLocation.CurrentUser, OpenFlags.ReadWrite);
+        // On Windows, .NET puts the intermediates a TLS server sends into the machine's certificate store,
+        // or into the user's if it may not write there. The user's store also lists the machine's certificates
+        // but can't remove them, so look in the same order.
+        using var store = OpenIntermediates();
         foreach (var certificate in new[] { _issuing, Root })
             store.RemoveRange(store.Certificates.Find(X509FindType.FindByThumbprint, certificate.Thumbprint, validOnly: false));
+    }
+
+    private static X509Store OpenIntermediates()
+    {
+        try { return new X509Store(StoreName.CertificateAuthority, StoreLocation.LocalMachine, OpenFlags.ReadWrite); }
+        catch (CryptographicException) { return new X509Store(StoreName.CertificateAuthority, StoreLocation.CurrentUser, OpenFlags.ReadWrite); }
     }
 }

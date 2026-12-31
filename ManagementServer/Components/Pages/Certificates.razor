@@ -59,20 +59,26 @@
         <p class="hint" id="label-hint">Selects the issuing CA. Leave empty for the default EST CA.</p>
         <label>EST username<input @bind="_user" autocomplete="off" /></label>
         <label>EST password<input type="password" @bind="_password" autocomplete="off" placeholder="@(_hasPassword ? "Unchanged" : "")" /></label>
-        <label>Root certificate that signed the CA's own HTTPS certificate (PEM)<textarea @bind="_trust" rows="5" spellcheck="false" placeholder="Leave empty if this machine already trusts it"></textarea></label>
+        <label>Root certificate that signed the CA's own HTTPS certificate (PEM)<textarea @bind="_trust" rows="5" spellcheck="false" disabled="@_removeTrust" placeholder="@(_savedTrust is null ? "Leave empty if this machine already trusts it" : "A root certificate is saved. Paste another one to replace it.")"></textarea></label>
+        @if (_savedTrust is not null)
+        {
+            <label class="check"><input type="checkbox" @bind="_removeTrust" /> Remove the saved root certificate</label>
+        }
         <button class="primary" disabled="@Busy">@(Busy ? "Contacting the CA…" : "Test and save")</button>
     </form>
 </section>
 @code {
     private byte[]? _certificate, _key;
     private string _filePassword = "", _url = "", _label = "", _user = "", _password = "", _trust = "";
-    private bool _hasPassword;
+    private string? _savedTrust; // stays on the server; the page only says that there is one
+    private bool _hasPassword, _removeTrust;
     private CertificateInfo? _preview;
 
     protected override async Task LoadAsync()
     {
         if (await Issuer.GetOptionsAsync(ActorId) is not { } o) return;
-        (_url, _label, _user, _trust, _hasPassword) = (o.BaseUrl, o.Label ?? "", o.Username ?? "", o.TrustPem ?? "", !string.IsNullOrEmpty(o.Password));
+        (_url, _label, _user, _savedTrust, _hasPassword) = (o.BaseUrl, o.Label ?? "", o.Username ?? "", Clean(o.TrustPem ?? ""), !string.IsNullOrEmpty(o.Password));
+        (_trust, _removeTrust) = ("", false);
     }
 
     private Task ReadAsync(InputFileChangeEventArgs e, bool isCertificate) => RunAsync(async () =>
@@ -101,7 +107,8 @@
     private async Task SaveCaAsync()
     {
         string[] subjects = [];
-        if (await RunAsync(async () => { subjects = await Issuer.TestAndSaveAsync(ActorId, new EstOptions(_url.Trim(), Clean(_label), Clean(_user), _password, Clean(_trust))); await LoadAsync(); }))
+        var trust = _removeTrust ? null : Clean(_trust) ?? _savedTrust;
+        if (await RunAsync(async () => { subjects = await Issuer.TestAndSaveAsync(ActorId, new EstOptions(_url.Trim(), Clean(_label), Clean(_user), _password, trust)); await LoadAsync(); }))
             Notice = $"Saved. The CA answered with: {string.Join("; ", subjects)}. The username and password are checked when the first agent requests a certificate.";
         _password = "";
     }
