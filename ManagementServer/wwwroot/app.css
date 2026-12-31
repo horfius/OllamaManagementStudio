@@ -1,22 +1,16 @@
 :root {
-  color-scheme: light;
-  --bg: #f5f6f8; --surface: #fff; --surface-2: #e9ecf0;
-  --text: #1b2128; --text-muted: #525c68;
-  --border: #d5dae0; --border-control: #75808c;
-  --accent: #1f5fa8; --on-accent: #fff;
-  --ok: #1b6638; --warn: #7d4a00; --danger: #b3261e; --on-danger: #fff;
+  /* Both allowed: the browser picks, unless the user chose a theme below. Each colour is light-dark(light, dark). */
+  color-scheme: light dark;
+  --bg: light-dark(#f5f6f8, #12161b); --surface: light-dark(#fff, #1a2027); --surface-2: light-dark(#e9ecf0, #252d36);
+  --text: light-dark(#1b2128, #e4e8ed); --text-muted: light-dark(#525c68, #a0abb7);
+  --border: light-dark(#d5dae0, #323c47); --border-control: light-dark(#75808c, #7b8a99);
+  --accent: light-dark(#1f5fa8, #7db4f0); --on-accent: light-dark(#fff, #0d1a29);
+  --ok: light-dark(#1b6638, #6cc58f); --warn: light-dark(#7d4a00, #e0ac57);
+  --danger: light-dark(#b3261e, #f28b82); --on-danger: light-dark(#fff, #2a0b08);
   --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #12161b; --surface: #1a2027; --surface-2: #252d36;
-    --text: #e4e8ed; --text-muted: #a0abb7;
-    --border: #323c47; --border-control: #7b8a99;
-    --accent: #7db4f0; --on-accent: #0d1a29;
-    --ok: #6cc58f; --warn: #e0ac57; --danger: #f28b82; --on-danger: #2a0b08;
-  }
-}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: .875rem/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
 h1 { font-size: 1.25rem; margin: 0; } h2 { font-size: 1rem; margin: 0 0 8px; } h3 { font-size: .875rem; margin: 12px 0 4px; }

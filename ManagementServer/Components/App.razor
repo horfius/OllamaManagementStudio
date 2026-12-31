@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="@ThemeName">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -14,3 +14,9 @@
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>
 </html>
+@code {
+    [CascadingParameter] private HttpContext? Http { get; set; }
+
+    // Without the attribute, the browser's preference decides
+    private string? ThemeName => Http?.Theme() switch { Theme.Light => "light", Theme.Dark => "dark", _ => null };
+}

@@ -79,8 +79,13 @@ public static class ServerApp
                 o.Events.OnValidatePrincipal = async context =>
                 {
                     var user = await context.HttpContext.RequestServices.GetRequiredService<UserService>().ValidateSessionAsync(context.Principal);
-                    if (user is null) context.RejectPrincipal();
-                    else if (user.MustChangePassword) context.HttpContext.Items["must-change-password"] = true;
+                    if (user is null)
+                    {
+                        context.RejectPrincipal();
+                        return;
+                    }
+                    context.HttpContext.SetTheme(user.Theme);
+                    if (user.MustChangePassword) context.HttpContext.Items["must-change-password"] = true;
                 };
             })
             .AddJwtBearer(AgentHub.Scheme, o => o.MapInboundClaims = false);

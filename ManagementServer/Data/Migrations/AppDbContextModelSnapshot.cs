@@ -321,6 +321,9 @@ namespace ManagementServer.Data.Migrations
                     b.Property<Guid>("SecurityStamp")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Theme")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UserName")
                         .IsRequired()
                         .HasMaxLength(64)

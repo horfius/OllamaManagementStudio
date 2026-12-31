@@ -220,6 +220,14 @@ public partial class UserService(
         return CreatePrincipal(user, session.Id);
     }
 
+    public async Task SetOwnThemeAsync(ClaimsPrincipal principal, Theme theme)
+    {
+        if (!Enum.IsDefined(theme)) throw new UserErrorException("Choose one of the listed themes.");
+        var user = await ValidateSessionAsync(principal) ?? throw new UserErrorException("Your session has ended. Sign in again.");
+        await using var db = await factory.CreateDbContextAsync();
+        await db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Theme, theme));
+    }
+
     // Administration
 
     public async Task<List<User>> ListAsync(Guid actorId)

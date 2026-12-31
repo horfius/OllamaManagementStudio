@@ -169,6 +169,10 @@ docker compose exec server dotnet ManagementServer.dll reset-admin
 
 Without Docker, run `ManagementServer reset-admin` with the server's settings, under the account that runs the server. It prints a temporary password, ends your sessions, and is recorded in the audit log. It refuses while another active administrator exists, because they can reset your password under **Users**.
 
+## Choose a theme
+
+The pages follow the light or dark setting of your device. To always use one of them, choose it under **Account** > **Appearance**. The choice is saved with your account, so it applies in every browser you sign in with.
+
 ## Status and alarms
 
 **Status** lists what needs attention: agents that are offline or can't run Ollama, disks that are running out of space, failed backups, a certificate about to expire, and a database that can't be written to. The number of alarms is shown in the menu. Alarms are also written to the server's log when they start and end (`docker compose logs server`), so a log monitor can notify you.

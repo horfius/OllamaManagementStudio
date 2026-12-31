@@ -1,6 +1,7 @@
 @page "/account"
 @attribute [Authorize]
 @inject UserService Users
+@inject NavigationManager Navigation
 <PageTitle>Account – Ollama Management Studio</PageTitle>
 <h1>Account</h1>
 @if (Http.Items.ContainsKey("must-change-password") && !_changed)
@@ -23,13 +24,48 @@ else
         <button>Change password</button>
     </EditForm>
 </section>
+<section>
+    <h2>Appearance</h2>
+    <Message Error="@_themeError" Notice="@(Saved == "theme" && _themeError is null ? "Theme saved." : null)" />
+    <EditForm Model="Appearance" FormName="theme" OnSubmit="SaveThemeAsync" class="narrow">
+        <label>Theme
+            <InputSelect @bind-Value="Appearance!.Theme" aria-describedby="theme-hint">
+                <option value="@Theme.System">System</option>
+                <option value="@Theme.Light">Light</option>
+                <option value="@Theme.Dark">Dark</option>
+            </InputSelect>
+        </label>
+        <p id="theme-hint" class="hint">System follows this device's light or dark setting. Your choice applies wherever you sign in.</p>
+        <button>Save theme</button>
+    </EditForm>
+</section>
 @code {
     [CascadingParameter] private HttpContext Http { get; set; } = null!;
-    [SupplyParameterFromForm] private PasswordModel? Input { get; set; }
-    private string? _error;
+    [SupplyParameterFromForm(FormName = "password")] private PasswordModel? Input { get; set; }
+    [SupplyParameterFromForm(FormName = "theme")] private AppearanceModel? Appearance { get; set; }
+    [SupplyParameterFromQuery] private string? Saved { get; set; }
+    private string? _error, _themeError;
     private bool _changed;
 
-    protected override void OnInitialized() => Input ??= new();
+    protected override void OnInitialized()
+    {
+        Input ??= new();
+        Appearance ??= new() { Theme = Http.Theme() };
+    }
+
+    private async Task SaveThemeAsync()
+    {
+        try
+        {
+            await Users.SetOwnThemeAsync(Http.User, Appearance!.Theme);
+        }
+        catch (Exception e) when (e is UserErrorException || DatabaseHealth.Explain(e) is not null)
+        {
+            _themeError = e is UserErrorException ? e.Message : DatabaseHealth.Explain(e);
+            return;
+        }
+        Navigation.NavigateTo("/account?saved=theme"); // the page around this form was rendered with the old theme
+    }
 
     private async Task SubmitAsync()
     {
@@ -44,6 +80,11 @@ else
             _error = e.Message;
         }
         Input = new();
+    }
+
+    private class AppearanceModel
+    {
+        public Theme Theme { get; set; }
     }
 
     private class PasswordModel

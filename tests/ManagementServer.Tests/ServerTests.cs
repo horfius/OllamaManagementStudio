@@ -187,6 +187,57 @@ public class ServerTests(ServerFixture server)
     }
 
     [Fact]
+    public async Task Theme_follows_the_system_until_chosen_and_belongs_to_the_account()
+    {
+        var id = await server.CreateUserAsync();
+        await using var db = server.Db();
+        var name = (await db.Users.SingleAsync(u => u.Id == id)).UserName;
+
+        async Task<HttpClient> SignInAsync()
+        {
+            var http = server.CreateClient();
+            var response = await PostAsync(http, "/login", "login", ("Input.UserName", name), ("Input.Password", "initial password 1"));
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            return http;
+        }
+        static async Task<HttpResponseMessage> PostAsync(HttpClient http, string path, string form, params (string, string)[] values)
+        {
+            var html = await http.GetStringAsync(path);
+            var fields = new Dictionary<string, string>
+            {
+                ["_handler"] = form,
+                ["__RequestVerificationToken"] = Regex.Match(html, "name=\"__RequestVerificationToken\" value=\"([^\"]*)\"").Groups[1].Value,
+            };
+            foreach (var (key, value) in values) fields[key] = value;
+            return await http.PostAsync(path, new FormUrlEncodedContent(fields));
+        }
+        static async Task<string> ThemeAsync(HttpClient http) => Regex.Match(await http.GetStringAsync("/account"), "<html[^>]*>").Value;
+
+        using var first = await SignInAsync();
+        using var second = await SignInAsync();
+        Assert.DoesNotContain("data-theme", await ThemeAsync(first));
+        foreach (var (choice, expected) in new[] { ("Light", "data-theme=\"light\""), ("Dark", "data-theme=\"dark\"") })
+        {
+            var saved = await PostAsync(first, "/account", "theme", ("Appearance.Theme", choice));
+            Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+            Assert.Contains("Theme saved.", await first.GetStringAsync(saved.Headers.Location));
+            Assert.Contains(expected, await ThemeAsync(first));
+            Assert.Contains(expected, await ThemeAsync(second)); // another browser, already signed in
+        }
+        Assert.Contains("<option value=\"Dark\" selected", await first.GetStringAsync("/account"));
+
+        // The other form on the page still works, and nobody else is affected
+        Assert.Contains("current password is incorrect", await (await PostAsync(first, "/account", "password",
+            ("Input.Current", "wrong"), ("Input.Next", "another password 2"), ("Input.Repeat", "another password 2"))).Content.ReadAsStringAsync());
+        Assert.DoesNotContain("data-theme", await server.Http.GetStringAsync("/login"));
+        Assert.Equal(Theme.System, (await db.Users.AsNoTracking().SingleAsync(u => u.Id == server.AdminId)).Theme);
+
+        await PostAsync(first, "/account", "theme", ("Appearance.Theme", "System"));
+        Assert.DoesNotContain("data-theme", await ThemeAsync(second));
+        await Assert.ThrowsAsync<UserErrorException>(() => Users.SetOwnThemeAsync(server.Session(id), (Theme)7));
+    }
+
+    [Fact]
     public async Task Sessions_have_a_maximum_age()
     {
         var principal = server.Session(server.AdminId);

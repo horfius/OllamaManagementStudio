@@ -5,6 +5,9 @@ namespace ManagementServer.Data;
 
 // All times are UTC. SQLite cannot order by DateTimeOffset, so DateTime is used throughout.
 
+/// <summary>Colours of the web pages. System follows the browser, which normally follows the operating system.</summary>
+public enum Theme { System, Light, Dark }
+
 public class User
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -15,6 +18,7 @@ public class User
     public bool IsAdmin { get; set; }
     public bool IsDisabled { get; set; }
     public bool MustChangePassword { get; set; }
+    public Theme Theme { get; set; }
     /// <summary>Changes whenever existing sessions must end.</summary>
     public Guid SecurityStamp { get; set; } = Guid.NewGuid();
     public int FailedSignIns { get; set; }
